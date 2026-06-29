@@ -1,6 +1,6 @@
 {
   "name": "mcp-dashboards",
-  "version": "2.2.0",
+  "version": "2.4.0",
   "mcpName": "io.github.KyuRish/mcp-dashboards",
   "type": "module",
   "description": "Interactive chart dashboards inside any AI conversation - 21 themes, live polling, browser preview fallback, export to PNG/PPT/A4",
@@ -25,7 +25,8 @@
   },
   "main": "dist/server.js",
   "files": [
-    "dist"
+    "dist",
+    "THIRD_PARTY_LICENSES.md"
   ],
   "scripts": {
     "build:ui": "cross-env INPUT=mcp-app.html vite build",
@@ -46,6 +47,7 @@
     "zod": "^4.4.3"
   },
   "devDependencies": {
+    "@dagrejs/dagre": "^3.0.0",
     "@sgratzl/chartjs-chart-boxplot": "^4.4.5",
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",

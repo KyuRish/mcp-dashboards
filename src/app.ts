@@ -30,6 +30,8 @@ import "./charts/radial-cluster.js";
 import "./charts/waterfall.js";
 import "./charts/heatmap.js";
 import "./charts/timeline.js";
+import "./charts/flowchart.js";
+import "./charts/flowchart-preview.js";
 import "./charts/geo.js";
 import "./charts/theme-catalog.js";
 import "./charts/effects-catalog.js";
@@ -48,7 +50,7 @@ root.innerHTML = `
 // autoResize disabled - we manually report size after each render to avoid
 // the fit-content measurement bug with CSS Grid + absolute canvases.
 const app = new App(
-  { name: "MCP Dashboards", version: "2.2.0" },
+  { name: "MCP Dashboards", version: "2.4.0" },
   {},
   { autoResize: false },
 );

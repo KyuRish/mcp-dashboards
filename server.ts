@@ -274,7 +274,7 @@ async function _buildChartResult(_server: McpServer, chartData: any, summary: st
 export function createServer(): McpServer {
   const server = new McpServer({
     name: "MCP Dashboards",
-    version: "2.2.0",
+    version: "2.4.0",
   });
 
   // -- Shared HTML resource --
@@ -717,13 +717,24 @@ export function createServer(): McpServer {
         { type: "geo", title: "render_geo_chart", data: [
           { country: "US", value: 80 }, { country: "DE", value: 60 }, { country: "IN", value: 50 }, { country: "BR", value: 35 }, { country: "AU", value: 25 },
         ]},
+        { type: "bubble_map", title: "render_bubble_map", data: [
+          { label: "New York", latitude: 40.7, longitude: -74.0, value: 80 }, { label: "London", latitude: 51.5, longitude: -0.1, value: 60 },
+          { label: "Tokyo", latitude: 35.7, longitude: 139.7, value: 50 }, { label: "Mumbai", latitude: 19.1, longitude: 72.9, value: 45 }, { label: "Sydney", latitude: -33.9, longitude: 151.2, value: 30 },
+        ]},
+        { type: "scatter", title: "render_scatter_chart", datasets: [
+          { label: "Series", data: [{ x: 10, y: 20 }, { x: 25, y: 35 }, { x: 33, y: 28 }, { x: 45, y: 52 }, { x: 58, y: 41 }, { x: 70, y: 63 }, { x: 82, y: 55 }] },
+        ]},
+        { type: "candlestick", title: "render_candlestick_chart", data: [
+          { date: "2024-01-02", o: 100, h: 110, l: 95, c: 108 }, { date: "2024-01-03", o: 108, h: 115, l: 104, c: 106 }, { date: "2024-01-04", o: 106, h: 112, l: 100, c: 111 },
+          { date: "2024-01-05", o: 111, h: 120, l: 109, c: 118 }, { date: "2024-01-08", o: 118, h: 122, l: 112, c: 114 },
+        ], options: {} },
         // -- CSS-delegated charts --
         // Dashboard spreads c.data then c into payload. For array data,
         // ...c puts data:[array] which is what renderers read. Extra props
         // go at root level so ...c spreads them into the payload.
-        { type: "bullet", title: "render_bullet_chart", data: {
-          label: "Revenue", actual: 275, target: 300, ranges: [150, 225, 300],
-        }},
+        { type: "bullet", title: "render_bullet_chart", data: [
+          { label: "Revenue", actual: 275, target: 300, zones: [150, 225, 300] },
+        ]},
         { type: "lollipop", title: "render_lollipop_chart", data: [
           { label: "Alpha", value: 85 }, { label: "Beta", value: 62 }, { label: "Gamma", value: 43 }, { label: "Delta", value: 91 },
         ]},
@@ -761,6 +772,13 @@ export function createServer(): McpServer {
           { label: "Launch", status: "pending", date: "Jun" },
           { label: "Scale", status: "pending", date: "Sep" },
         ] } as any,
+        { type: "sparkline", title: "render_sparkline_chart", data: [
+          { label: "Revenue", value: "$1.2M", change: "+12%", sparkline: [3, 5, 4, 7, 6, 9, 8], good: true },
+          { label: "Users", value: "8.4K", change: "+5%", sparkline: [5, 6, 5, 7, 8, 9, 11], good: true },
+          { label: "Churn", value: "2.1%", change: "-3%", sparkline: [9, 8, 8, 6, 7, 5, 4], good: false },
+        ]},
+        // -- Diagram preview (static thumbnail, not the live full-canvas tool) --
+        { type: "flowchart_preview", title: "render_flowchart" },
         // -- Hero types --
         { type: "hero", title: "render_hero_metric", data: {
           variant: "progress_ring", value: 87, unit: "%", label: "Completion", progress: 87,
@@ -768,7 +786,10 @@ export function createServer(): McpServer {
       ];
 
       const kpis = [
-        { label: "Total Chart Tools", value: 31, suffix: " tools" },
+        // Count derived from the tiles rendered so it never drifts. The "+"
+        // acknowledges standalone tools (table, live, from_json/url, poll_http)
+        // that are real render tools but not visual catalog tiles.
+        { label: "Chart types", value: charts.length, suffix: "+ types" },
         { label: "Themes", value: 21, suffix: " presets" },
       ];
 
@@ -779,10 +800,10 @@ export function createServer(): McpServer {
         charts,
         columns: 3,
         theme: args.theme,
-        footer: { text: "mcp-dashboards", lastUpdated: "Also available: render_table, render_from_json, render_from_url, render_live_chart, poll_http" },
+        footer: { text: "mcp-dashboards", lastUpdated: "Standalone tools (not dashboard tiles): render_flowchart, render_table, render_from_json, render_from_url, render_live_chart, poll_http. Master catalog: render_catalog." },
       };
 
-      return await _buildChartResult(server, chartData, `Chart Catalog: ${charts.length} visual previews of every embeddable chart type. Click any card to ask about it. Standalone-only tools (table, live, auto, URL) listed in footer.`);
+      return await _buildChartResult(server, chartData, `Chart Catalog: ${charts.length}+ chart types, each a live preview. Click any card to ask about it. A few standalone tools (table, live, from_json, from_url, poll_http) are not visual tiles and are listed in the footer. The flowchart tile is a static preview - render_flowchart needs the full canvas, so it is a standalone tool, not a dashboard tile.`);
     }
   );
 
@@ -1812,6 +1833,59 @@ export function createServer(): McpServer {
     const ms = args.milestones as any[];
     const done = ms.filter((m: any) => m.status === "done").length;
     return `${args.title}: ${done}/${ms.length} milestones done`;
+  });
+
+  _registerChartTool(server, "render_flowchart", {
+    title: "Flowchart",
+    description: "Render an interactive flowchart or diagram. USE THIS whenever the user wants to visualize a flow or structure: a workflow, data pipeline / ETL, system or software architecture, multi-agent or LLM agent design, decision tree, process map, org chart, or state machine. Nodes are rich cards (6 kinds: agent / tool / decision / data / input / output) with a type chip, name, and up to 3 property rows (e.g. model, tokens, latency); pass `icon` for a custom glyph. Edges support 5 typed kinds (request / response / async / stream / error) with distinct styles. Dagre auto-layout (DAG); draggable, zoomable, pannable, with a node list, minimap, and step-through playback. Status states (queued / running / done / failed / skipped) animate in place: set pollTool + statusPath for live updates, or pass a `steps` sequence of {nodeId: status} snapshots for manual playback. Do NOT hand-author `x`/`y` coordinates to position nodes - omit them and dagre auto-lays out the graph cleanly. Only pass `x`/`y` that were round-tripped back to you from a previous render (a user's saved drag layout), and only as a complete set covering every node; a partial set is ignored to prevent overlaps. This is a full-canvas tool, not a dashboard tile - for multi-chart layouts use render_dashboard.",
+  }, {
+    title: z.string().describe("Chart title"),
+    subtitle: z.string().optional().describe("Optional subtitle"),
+    nodes: z.array(z.object({
+      id: z.string().describe("Unique node id (used by edges + status updates)"),
+      label: z.string().describe("Display name (e.g. 'Orchestrator', 'Web Search Tool')"),
+      kind: z.enum(["agent", "tool", "decision", "data", "input", "output"]).optional().describe("Node category. Default: agent"),
+      status: z.enum(["queued", "running", "done", "failed", "skipped"]).optional().describe("Initial status. Default: queued"),
+      props: z.array(z.object({
+        key: z.string(),
+        value: z.string(),
+      })).max(3).optional().describe("Up to 3 property rows shown in the card (e.g. model, tokens, latency)"),
+      color: z.string().optional().describe("Override accent color (hex). Default uses kind color."),
+      icon: z.string().optional().describe("Override the node icon with a single emoji or glyph. Default uses the kind icon."),
+      x: z.number().optional().describe("Do NOT set this to hand-position nodes - omit it for auto-layout. Only echo back an x that a previous render returned (a saved layout), and only if EVERY node has one; a partial set is ignored to avoid overlaps."),
+      y: z.number().optional().describe("Do NOT set this to hand-position nodes - omit it for auto-layout. Only echo back a y that a previous render returned (a saved layout), and only if EVERY node has one; a partial set is ignored to avoid overlaps."),
+    })).describe("Nodes in the flow"),
+    edges: z.array(z.object({
+      from: z.string().describe("Source node id"),
+      to: z.string().describe("Target node id"),
+      label: z.string().optional().describe("Edge label"),
+      kind: z.enum(["request", "response", "async", "stream", "error"]).optional().describe("Edge style. Default: request"),
+    })).describe("Edges between nodes (form a DAG)"),
+    direction: z.enum(["TB", "LR"]).optional().describe("Layout direction. TB (top-bottom, default) or LR (left-right)"),
+    interactive: z.boolean().optional().describe("Allow drag-to-reposition nodes. Default: true"),
+    pollTool: z.string().optional().describe("Optional: name of an MCP tool to poll for live status updates (use 'poll_http' with a preset for external APIs)"),
+    pollArgs: z.record(z.string(), z.any()).optional().describe("Arguments to pass to pollTool"),
+    statusPath: z.string().optional().describe("Dot-path to a {nodeId: status} map in the poll result (e.g. 'states' or 'agents.statuses'). If omitted, the result itself is treated as the map."),
+    interval: z.number().optional().describe("Poll interval in seconds. Default: 2"),
+    steps: z.array(z.record(z.string(), z.enum(["queued", "running", "done", "failed", "skipped"]))).optional().describe("Optional playback sequence: an ordered array of {nodeId: status} snapshots. The user can step/play through them with the playback control. If omitted, a progressive reveal is derived from the graph topology."),
+  }, (args) => ({
+    type: "flowchart",
+    title: args.title,
+    subtitle: args.subtitle,
+    nodes: args.nodes,
+    edges: args.edges,
+    direction: args.direction,
+    interactive: args.interactive,
+    pollTool: args.pollTool,
+    pollArgs: args.pollArgs,
+    statusPath: args.statusPath,
+    interval: args.interval,
+    steps: args.steps,
+  }), (args) => {
+    const nodes = args.nodes as any[];
+    const edges = args.edges as any[];
+    const live = args.pollTool ? ` (live via ${args.pollTool})` : "";
+    return `${args.title}: ${nodes.length} nodes, ${edges.length} edges${live}`;
   });
 
   _registerChartTool(server, "render_geo_chart", {

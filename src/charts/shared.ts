@@ -649,6 +649,7 @@ export async function saveCanvasViaServer(canvas: HTMLCanvasElement, filename: s
 export function addHtmlExportButton(
   container: HTMLElement,
   filename: string,
+  prepareClone?: (clone: HTMLElement) => void,
 ): void {
   const header = container.querySelector(".chart-card__header");
   if (!header) return;
@@ -715,12 +716,21 @@ export function addHtmlExportButton(
       // Resolve shimmer gradient text to canvas images
       resolveShimmerForExport(clone);
 
+      // Chart-specific clone prep (e.g. flowchart resets pan/zoom transform,
+      // expands the viewport to full canvas size, hides on-canvas controls).
+      let exportW = fullW;
+      if (prepareClone) {
+        prepareClone(clone);
+        exportW = Math.max(fullW, clone.scrollWidth);
+        clone.style.width = `${exportW}px`;
+      }
+
       const canvas = await html2canvas(clone, {
         backgroundColor: getCSSVar("--bg-card") || "#1C2333",
         scale: window.devicePixelRatio || 2,
         useCORS: true,
         logging: false,
-        windowWidth: fullW,
+        windowWidth: exportW,
         windowHeight: clone.scrollHeight,
       });
 

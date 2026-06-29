@@ -10,6 +10,9 @@ const isDevelopment = process.env.NODE_ENV === "development";
 
 export default defineConfig({
   plugins: [viteSingleFile()],
+  esbuild: {
+    legalComments: "eof",
+  },
   build: {
     sourcemap: isDevelopment ? "inline" : undefined,
     cssMinify: !isDevelopment,
