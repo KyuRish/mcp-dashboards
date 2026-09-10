@@ -25,7 +25,7 @@ jobs:
       - run: npm ci
       - name: OIDC diagnostics
         run: 'echo "OIDC endpoint: ${ACTIONS_ID_TOKEN_REQUEST_URL:+present}${ACTIONS_ID_TOKEN_REQUEST_URL:-MISSING}" && npm --version'
-      - run: npm publish
+      - run: npm publish --loglevel http
         env:
           # setup-node with registry-url injects a placeholder NODE_AUTH_TOKEN
           # (XXXXX...) that npm prefers over OIDC trusted publishing. Point npm
