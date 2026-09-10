@@ -23,9 +23,7 @@ jobs:
           registry-url: 'https://registry.npmjs.org'
           package-manager-cache: false
       - run: npm ci
-      - name: OIDC diagnostics
-        run: 'echo "OIDC endpoint: ${ACTIONS_ID_TOKEN_REQUEST_URL:+present}${ACTIONS_ID_TOKEN_REQUEST_URL:-MISSING}" && npm --version'
-      - run: npm publish --loglevel http
+      - run: npm publish
         env:
           # setup-node with registry-url injects a placeholder NODE_AUTH_TOKEN
           # (XXXXX...) that npm prefers over OIDC trusted publishing. Point npm
