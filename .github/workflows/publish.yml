@@ -13,10 +13,11 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
+          # No registry-url on purpose: it writes an .npmrc expecting NODE_AUTH_TOKEN
+          # (placeholder XXXXX when unset), which preempts OIDC trusted publishing.
           node-version: 24
-          registry-url: https://registry.npmjs.org
       - run: npm ci
       - run: npm publish --provenance --access public
