@@ -29,6 +29,19 @@ We use AI for everything - analysis, reports, strategy. But when it comes to act
 
 MCP Dashboards renders interactive charts, dashboards, and KPI widgets directly inside your AI conversation. 32 chart tools covering 45+ chart subtypes (bar has stacked/drilldown, hero has 11 variants, flowchart has 6 node kinds + 5 edge styles, etc.), 21 themes, 4 visual discovery catalogs, live polling, PNG/PPT/A4 export - all from a single MCP server. No browser tabs, no copy-paste, no context switching.
 
+## Works in
+
+| Client | Interactive in-chat rendering | How |
+|---|---|---|
+| Claude Desktop | Yes (MCP Apps) | stdio config below |
+| claude.ai (web) | Yes (MCP Apps) | remote connector |
+| ChatGPT | Yes (MCP Apps) | remote server via Developer mode (Settings → Apps → Advanced) |
+| VS Code GitHub Copilot | Yes (MCP Apps) | stdio config |
+| Goose / Postman / MCPJam | Yes (MCP Apps) | stdio or remote |
+| Claude Code (CLI) | Tools + browser preview fallback | `claude mcp add` below; charts open in a local browser tab |
+
+ChatGPT and claude.ai need a remotely hosted endpoint (Streamable HTTP mode below); the desktop clients spawn the server locally.
+
 > [!IMPORTANT]
 > The only official npm package is [`mcp-dashboards`](https://www.npmjs.com/package/mcp-dashboards), published from this repository. Similarly named packages are not ours: `mcp-dashboards-shared` was malware (see [OSSF advisory MAL-2026-4296](https://github.com/ossf/malicious-packages), removed by npm security in May 2026). Install only `mcp-dashboards`.
 
