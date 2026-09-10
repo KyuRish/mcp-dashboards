@@ -6,7 +6,7 @@
   "description": "Interactive chart dashboards inside any AI conversation - 21 themes, live polling, browser preview fallback, export to PNG/PPT/A4",
   "repository": {
     "type": "git",
-    "url": "https://github.com/KyuRish/mcp-dashboards"
+    "url": "git+https://github.com/KyuRish/mcp-dashboards.git"
   },
   "author": "Rishabh Dogra <contact@kyuish.com>",
   "license": "FSL-1.1-MIT",

@@ -1,23 +1,26 @@
 name: Publish to npm
 
+# Trigger on version tag push only. Trusted publishing docs: workflow_dispatch and
+# workflow_call break OIDC validation (the calling workflow's name is validated),
+# so neither is offered here. gh release create pushes the tag, which fires this.
 on:
-  release:
-    types: [published]
-  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
 
 permissions:
-  contents: read
   id-token: write
+  contents: read
 
 jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
-          # No registry-url on purpose: it writes an .npmrc expecting NODE_AUTH_TOKEN
-          # (placeholder XXXXX when unset), which preempts OIDC trusted publishing.
-          node-version: 24
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+          package-manager-cache: false
       - run: npm ci
-      - run: npm publish --provenance --access public
+      - run: npm publish
