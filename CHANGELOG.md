@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.5.0 (unreleased)
+## 2.5.0 (2026-12-20)
 
 **Agentic project management: a project board your AI agents and you share.** Agents plan the work as tickets, claim them, run checks and bring decisions to you. You answer in the browser. Everything lives in one JSON state file on your disk.
 
