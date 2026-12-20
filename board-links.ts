@@ -26,7 +26,7 @@ const SECRET_DIRS = new Set([".git", ".ssh", ".aws", ".gnupg", ".claude", ".code
 const SECRET_NAME = /^\.|secret|credential|password|passwd|token|apikey|api_key|keys\.md$|\.(pem|key|p12|pfx|kdbx|keystore)$|^id_(rsa|ed25519|ecdsa)/i;
 const SKIP_DIRS = new Set(["node_modules", ".git", ".venv", "venv", "__pycache__", "dist", "build", ".next", ".cache", "coverage", "target", ".pytest_cache", ".mypy_cache"]);
 // Absolute Windows or POSIX paths (spaces allowed, trimmed later), relative paths with a folder, or a bare file name.
-const TOKEN_RE = /[A-Za-z]:[\\/][^\s'"<>|,;()`]+(?: [^\s'"<>|,;()`/\\]+(?:[\\/][^\s'"<>|,;()`]*|\.[A-Za-z0-9]{1,8}\b))*|(?:\.{0,2}[\\/])?(?:[\w.@-]+[\\/])+[\w.@-]+\.[A-Za-z0-9]{1,8}(?:::[\w.[\]-]+)?(?::\d+)?|\b[\w-][\w.@-]*\.(?:png|jpe?g|gif|webp|mp4|webm|md|json|jsonl|log|pdf|html|csv|txt|py|ts|tsx|js|jsx|mjs)\b/g;
+const TOKEN_RE = /(?:[A-Za-z]:[\\/]|(?<![\w:/\\.])\/(?!\/))[^\s'"<>|,;()`]+(?: [^\s'"<>|,;()`/\\]+(?:[\\/][^\s'"<>|,;()`]*|\.[A-Za-z0-9]{1,8}\b))*|(?:\.{0,2}[\\/])?(?:[\w.@-]+[\\/])+[\w.@-]+\.[A-Za-z0-9]{1,8}(?:::[\w.[\]-]+)?(?::\d+)?|\b[\w-][\w.@-]*\.(?:png|jpe?g|gif|webp|mp4|webm|md|json|jsonl|log|pdf|html|csv|txt|py|ts|tsx|js|jsx|mjs)\b/g;
 
 export function editorScheme(): string | null {
   const v = (process.env.MCP_DASHBOARDS_EDITOR ?? "vscode").trim().toLowerCase();

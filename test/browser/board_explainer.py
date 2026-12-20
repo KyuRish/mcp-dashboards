@@ -4,7 +4,7 @@ import re
 import sys
 from urllib.parse import urlsplit
 
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import Error as PlaywrightError, expect, sync_playwright
 from board_ui_smoke import (OUT, become_owner, check, open_board, post,
                             read_state, results, shot, start_harness, wait_toast)
 
@@ -204,7 +204,13 @@ def test_replacement(browser, env):
             for theme in ("dark", "light"):
                 page.emulate_media(color_scheme=theme)
                 expect(panel.locator(".bd-decide__consent")).to_be_visible()
-                panel.screenshot(path=str(OUT / f"53-consent-{width}-{theme}.png"))
+                for attempt in range(3):
+                    try:
+                        panel.screenshot(path=str(OUT / f"53-consent-{width}-{theme}.png"))
+                        break
+                    except PlaywrightError as e:
+                        if "not attached" not in str(e) or attempt == 2:
+                            raise
                 check(panel.evaluate("el => el.scrollWidth <= el.clientWidth + 1 && document.documentElement.scrollWidth <= innerWidth + 1"),
                       f"{width} {theme}: the replacement and consent fit without horizontal scroll")
         r1.get_by_role("button", name=re.compile(r"^Save decision$")).click()
