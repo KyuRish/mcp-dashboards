@@ -1,9 +1,9 @@
 {
   "name": "mcp-dashboards",
-  "version": "2.4.1",
+  "version": "2.5.0",
   "mcpName": "io.github.KyuRish/mcp-dashboards",
   "type": "module",
-  "description": "Interactive chart dashboards inside any AI conversation - 21 themes, live polling, browser preview fallback, export to PNG/PPT/A4",
+  "description": "Interactive chart dashboards and a shared AI + human project board inside any AI conversation - 21 themes, live polling, browser preview fallback, export to PNG/PPT/A4",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/KyuRish/mcp-dashboards.git"
@@ -21,12 +21,13 @@
     }
   ],
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=20.0.0"
   },
   "main": "dist/server.js",
   "files": [
     "dist",
-    "THIRD_PARTY_LICENSES.md"
+    "THIRD_PARTY_LICENSES.md",
+    "MCP-THIRD-PARTY-LICENSE.txt"
   ],
   "scripts": {
     "build:ui": "cross-env INPUT=mcp-app.html vite build",
@@ -36,11 +37,20 @@
     "serve": "node dist/index.js",
     "start": "npm run build && npm run serve",
     "dev": "cross-env NODE_ENV=development concurrently \"npm run watch:ui\" \"node --watch dist/index.js\"",
-    "prepublishOnly": "npm run build"
+    "prepublishOnly": "npm run build",
+    "pretest": "npm run build",
+    "test": "node --test test/*.test.mjs",
+    "typecheck:server": "tsc --noEmit -p tsconfig.server.json",
+    "typecheck:board": "tsc -p tsconfig.board.json",
+    "test:browser": "npm run build && node test/browser/run.mjs --run"
   },
   "dependencies": {
-    "@modelcontextprotocol/ext-apps": "^1.7.5",
-    "@modelcontextprotocol/sdk": "^1.30.0",
+    "@modelcontextprotocol/client": "2.4.0",
+    "@modelcontextprotocol/core": "2.4.0",
+    "@modelcontextprotocol/ext-apps": "2.0.4",
+    "@modelcontextprotocol/node": "2.1.2",
+    "@modelcontextprotocol/server": "2.4.0",
+    "@simplewebauthn/server": "^14.0.3",
     "cors": "^2.8.6",
     "express": "^5.2.1",
     "ipaddr.js": "^2.4.0",
@@ -48,7 +58,9 @@
   },
   "devDependencies": {
     "@dagrejs/dagre": "^3.0.0",
+    "@modelcontextprotocol/sdk": "1.30.0",
     "@sgratzl/chartjs-chart-boxplot": "^4.4.5",
+    "@simplewebauthn/browser": "^14.0.0",
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
     "@types/luxon": "^3.7.1",
@@ -107,6 +119,9 @@
     "themes",
     "hero-metric",
     "candlestick",
-    "poll"
+    "poll",
+    "kanban",
+    "project-management",
+    "task-board"
   ]
 }

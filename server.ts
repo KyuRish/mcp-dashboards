@@ -3,18 +3,29 @@ import {
   registerAppTool,
   RESOURCE_MIME_TYPE,
 } from "@modelcontextprotocol/ext-apps/server";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer } from "@modelcontextprotocol/server";
 import type {
   CallToolResult,
   ReadResourceResult,
-} from "@modelcontextprotocol/sdk/types.js";
+} from "@modelcontextprotocol/server";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { getPreviewUrls, evictChartFromCache, TEMP_DIR, CHART_FILENAME_RE } from "./preview-server.js";
+import { getPreviewUrls, evictChartFromCache, boardLink, knownBoardToken, TEMP_DIR, CHART_FILENAME_RE } from "./preview-server.js";
 import { assertSafeUrl, acquireOutbound, UrlSafetyError } from "./url-safety.js";
+import {
+  actorKey, applyOps, boardDelta, boardHealth, canonicalStateFile, cleanBoardId, claimEndsAt, createBoard, fillOnlyInput, getRegisteredBoard, loadBoardForReorder, loadBoardLive, registerBoard,
+  needsYou, peekBoard, recapIsOld, recordSeen, roomText, resolveBoardFile, saveBoard, seenKey, statusOf, summarizeBoard, updateBoardMeta, versionCheck, viewFor, withBoardFile, describeActivity, SECTION_KEYS, SECTION_LABELS,
+  ingestProofImages, mediaDir, readBoardActivity, BoardError,
+} from "./board-store.js";
+import type { ApplyResult, BoardCard, BoardOp, BoardState, CardInput } from "./board-store.js";
+import { explainerSummary, replacementSummary } from "./board-model.js";
+import { browserSetup, browserState, finishOwnerSetup, firstOwnerGate } from "./board-access.js";
+import { applyPageOps } from "./board-page-answer.js";
+import { boardHelp, HELP_TOPICS } from "./board-help.js";
+import { alignmentOf, basisOf, cardDecisions, decisionLinks, decisionView, parseBasis, splitScope } from "./board-basis.js";
 
 // Works both from source (server.ts) and compiled (dist/server.js)
 const __filename = fileURLToPath(import.meta.url);
@@ -39,6 +50,7 @@ const ThemeParam = z.string().optional().describe("Theme preset: boardroom, corp
 const PaletteParam = z.string().optional().describe("Override palette only (mix-and-match)");
 const TypographyParam = z.string().optional().describe("Override typography: professional, luxury, cyberpunk, editorial, mono, bold, system, techno");
 const EffectsParam = z.string().optional().describe("Override effects: none, subtle, shimmer, neon, energetic");
+const OfflineParam = z.boolean().optional().describe("Make the page fully offline: skip web font loading so it performs zero outbound requests (falls back to local system fonts). Default: false, or true when the server runs with MCP_DASHBOARDS_OFFLINE=1");
 
 const PieOptions = z.object({
   donut: z.boolean().optional().describe("Render as donut chart (hollow center). Default: false"),
@@ -189,13 +201,14 @@ function _registerChartTool(
     {
       title: meta.title,
       description: meta.description,
-      inputSchema: {
+      inputSchema: z.object({
         ...inputSchema,
         theme: ThemeParam,
         palette: PaletteParam,
         typography: TypographyParam,
         effects: EffectsParam,
-      },
+        offline: OfflineParam,
+      }),
       _meta: { ui: { resourceUri: RESOURCE_URI } },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     },
@@ -206,6 +219,7 @@ function _registerChartTool(
         palette: args.palette,
         typography: args.typography,
         effects: args.effects,
+        offline: args.offline,
       };
       return await _buildChartResult(server, chartData, summarize(args));
     },
@@ -233,6 +247,7 @@ function _registerChartTool(
 //
 // Opt out entirely with MCP_DASHBOARDS_DISABLE_PREVIEW=1.
 async function _buildChartResult(_server: McpServer, chartData: any, summary: string): Promise<CallToolResult> {
+  if (process.env.MCP_DASHBOARDS_OFFLINE === "1") chartData = { ...chartData, offline: true };
   const urls = await getPreviewUrls(chartData);
 
   // Mirror preview URLs into structuredContent for clients that surface it
@@ -271,10 +286,19 @@ async function _buildChartResult(_server: McpServer, chartData: any, summary: st
 /**
  * Creates a new MCP Dashboards server instance.
  */
-export function createServer(): McpServer {
+// Stamps what a reply showed an agent, without bumping the board version.
+async function markSeen(file: string, actor: string | undefined, keys: string[]): Promise<void> {
+  if (!actor || !keys.length) return;
+  await withBoardFile(file, async () => {
+    const live = await loadBoardLive(file);
+    if (live && recordSeen(live, actor, keys)) await saveBoard(file, live);
+  }).catch(() => undefined);
+}
+
+export function createServer(serverOpts: { aiSession?: string; pmPrincipal?: string } = {}): McpServer {
   const server = new McpServer({
     name: "MCP Dashboards",
-    version: "2.4.0",
+    version: "2.5.0",
   });
 
   // -- Shared HTML resource --
@@ -301,7 +325,7 @@ export function createServer(): McpServer {
       title: "Pie Chart",
       description:
         "Render an interactive pie or donut chart from key-value data. Provide an array of {label, value} pairs. Supports themes for styled visuals.",
-      inputSchema: {
+      inputSchema: z.object({
         title: z.string().describe("Chart title"),
         data: z.array(PieDataItem).describe("Array of {label, value} pairs"),
         options: PieOptions,
@@ -309,7 +333,7 @@ export function createServer(): McpServer {
         palette: PaletteParam,
         typography: TypographyParam,
         effects: EffectsParam,
-      },
+      }),
       _meta: { ui: { resourceUri: RESOURCE_URI } },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     },
@@ -348,7 +372,7 @@ export function createServer(): McpServer {
       title: "Bar Chart",
       description:
         "Render an interactive bar chart. Supports vertical/horizontal, stacked, multi-series, and click-to-drill-down (options.drilldown). Supports themes for styled visuals.",
-      inputSchema: {
+      inputSchema: z.object({
         title: z.string().describe("Chart title"),
         labels: z.array(z.string()).describe("Category labels for the x-axis"),
         datasets: z.array(DatasetSchema).describe("One or more data series"),
@@ -357,7 +381,7 @@ export function createServer(): McpServer {
         palette: PaletteParam,
         typography: TypographyParam,
         effects: EffectsParam,
-      },
+      }),
       _meta: { ui: { resourceUri: RESOURCE_URI } },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     },
@@ -397,7 +421,7 @@ export function createServer(): McpServer {
       title: "Line Chart",
       description:
         "Render an interactive line or area chart. Supports smooth curves, gradient fill, and multiple series. Supports themes for styled visuals.",
-      inputSchema: {
+      inputSchema: z.object({
         title: z.string().describe("Chart title"),
         labels: z.array(z.string()).describe("X-axis labels (e.g. dates, categories)"),
         datasets: z.array(DatasetSchema).describe("One or more data series"),
@@ -406,7 +430,7 @@ export function createServer(): McpServer {
         palette: PaletteParam,
         typography: TypographyParam,
         effects: EffectsParam,
-      },
+      }),
       _meta: { ui: { resourceUri: RESOURCE_URI } },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     },
@@ -493,7 +517,7 @@ export function createServer(): McpServer {
         "  crystal='Future' (forecasts, projections) | black_pearl='Rare find' (alt investments, crypto) | golden_pearl='Treasure' (gold, commodities) | white_pearl='Clean total' (savings)",
         "  diamond='Crown number' (net worth, total revenue) | ruby='What's critical' (urgent, burn rate) | sapphire='Foundation' (stability, uptime) | emerald='Growth' (YoY, appreciation)",
       ].join("\n"),
-      inputSchema: {
+      inputSchema: z.object({
         title: z.string().describe("Chart title"),
         variant: HeroVariantEnum.optional().describe("Widget variant (default: big_number)"),
         // Shared
@@ -543,7 +567,7 @@ export function createServer(): McpServer {
         palette: PaletteParam,
         typography: TypographyParam,
         effects: EffectsParam,
-      },
+      }),
       _meta: { ui: { resourceUri: RESOURCE_URI } },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     },
@@ -596,7 +620,7 @@ export function createServer(): McpServer {
       title: "Dashboard",
       description:
         "Render a full dashboard with KPI cards, charts, and optional hero metric in a responsive grid. Available themes: boardroom (investors, board decks), corporate (enterprise daily use), sales-floor (quota tracking, leaderboards), golden-treasury (wealth, luxury real estate), clinical (healthcare, compliance - WCAG AAA), startup (SaaS metrics, YC demos), ops-control (DevOps, manufacturing), tokyo-midnight (crypto, trading, gaming), zen-garden (wellness, sustainability), consultant (agency deliverables, presentations), office-red (corporate report-style, Word/PowerPoint aesthetic). Mix-and-match: set palette + typography + effects independently.",
-      inputSchema: {
+      inputSchema: z.object({
         title: z.string().describe("Dashboard title"),
         kpis: z.array(KpiSchema).optional().describe("KPI cards at the top. Include sparkline[] with 5-20 trend values whenever a metric has a % change - this adds an inline mini chart to the card"),
         charts: z.array(DashboardChart).describe("Array of charts to display in the grid"),
@@ -608,7 +632,7 @@ export function createServer(): McpServer {
         hero: z.union([HeroSchema, z.array(HeroSchema)]).optional().describe("Hero metric(s) - single object or array for multi-hero row"),
         footer: FooterSchema.optional().describe("Footer bar with text and/or timestamp"),
         layout: z.enum(["default", "hero-center", "kpi-top"]).optional().describe("Layout variant: default (hero above KPIs), hero-center (hero prominent), kpi-top (KPIs first)"),
-      },
+      }),
       _meta: { ui: { resourceUri: RESOURCE_URI } },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     },
@@ -677,9 +701,9 @@ export function createServer(): McpServer {
     {
       title: "Chart Catalog",
       description: "Show a visual catalog of every available chart type as a dashboard of mini previews. Click any card to learn more about that chart tool. For a master entry point covering all customization dimensions, see render_catalog.",
-      inputSchema: {
+      inputSchema: z.object({
         theme: ThemeParam,
-      },
+      }),
       _meta: { ui: { resourceUri: RESOURCE_URI } },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     },
@@ -813,7 +837,7 @@ export function createServer(): McpServer {
     {
       title: "Theme Catalog",
       description: "Show a visual catalog of all 21 available themes. Each card previews the theme's colors, typography, and effects. Click any card to use that theme. For a master entry point covering all customization dimensions, see render_catalog.",
-      inputSchema: {},
+      inputSchema: z.object({}),
       _meta: { ui: { resourceUri: RESOURCE_URI } },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     },
@@ -832,7 +856,7 @@ export function createServer(): McpServer {
     {
       title: "Hero Variant Catalog",
       description: "Show all 11 hero metric variants in a single dashboard - big_number, progress_ring, status, comparison, rank, countdown, threshold, breakdown, nps, orb, gem. Each card is a working preview with sample data. Click any card to learn about that variant.",
-      inputSchema: { theme: ThemeParam },
+      inputSchema: z.object({ theme: ThemeParam }),
       _meta: { ui: { resourceUri: RESOURCE_URI } },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     },
@@ -871,7 +895,7 @@ export function createServer(): McpServer {
     {
       title: "Effects Catalog",
       description: "Show a visual catalog of all 5 effect presets - none, subtle, shimmer, neon, energetic. Each card previews the effect and lists the underlying treatments it bundles. Click any card to use that effect. For a master entry point covering all customization dimensions, see render_catalog.",
-      inputSchema: {},
+      inputSchema: z.object({}),
       _meta: { ui: { resourceUri: RESOURCE_URI } },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     },
@@ -890,7 +914,7 @@ export function createServer(): McpServer {
     {
       title: "Master Catalog",
       description: "Master entry point to discover everything mcp-dashboards can do. Each tile is a live visual preview of one customization dimension - a real bar chart for charts, a pie for themes, a progress ring for hero variants, a neon-glowing card for effects. Click any tile then hit Ask, and the AI will route to the matching sub-catalog tool (render_chart_catalog, render_theme_catalog, render_hero_catalog, render_effects_catalog).",
-      inputSchema: { theme: ThemeParam },
+      inputSchema: z.object({ theme: ThemeParam }),
       _meta: { ui: { resourceUri: RESOURCE_URI } },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     },
@@ -1112,7 +1136,7 @@ export function createServer(): McpServer {
       title: "Scatter Chart",
       description:
         "Render an interactive scatter plot with x/y coordinate data. Supports multiple series and optional connecting lines. Supports themes for styled visuals.",
-      inputSchema: {
+      inputSchema: z.object({
         title: z.string().describe("Chart title"),
         datasets: z.array(ScatterDatasetSchema).describe("One or more data series with {x, y} points"),
         options: ScatterOptions,
@@ -1120,7 +1144,7 @@ export function createServer(): McpServer {
         palette: PaletteParam,
         typography: TypographyParam,
         effects: EffectsParam,
-      },
+      }),
       _meta: { ui: { resourceUri: RESOURCE_URI } },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     },
@@ -1150,7 +1174,7 @@ export function createServer(): McpServer {
       title: "Candlestick Chart",
       description:
         "Render an interactive candlestick or OHLC financial chart. Provide date/OHLC data for stock prices, crypto, forex, or any time-series financial data. Supports themes for styled visuals.",
-      inputSchema: {
+      inputSchema: z.object({
         title: z.string().describe("Chart title"),
         data: z.array(CandlestickPointSchema).describe("Array of {date, o, h, l, c} OHLC data points"),
         options: CandlestickOptions,
@@ -1158,7 +1182,7 @@ export function createServer(): McpServer {
         palette: PaletteParam,
         typography: TypographyParam,
         effects: EffectsParam,
-      },
+      }),
       _meta: { ui: { resourceUri: RESOURCE_URI } },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     },
@@ -1188,7 +1212,7 @@ export function createServer(): McpServer {
       title: "Data Table",
       description:
         "Render a sortable, interactive data table. Click column headers to sort. Supports themes for styled visuals.",
-      inputSchema: {
+      inputSchema: z.object({
         title: z.string().describe("Table title"),
         columns: z.array(z.string()).describe("Column names in display order"),
         rows: z.array(z.record(z.string(), z.union([z.string(), z.number()]))).describe(
@@ -1202,7 +1226,7 @@ export function createServer(): McpServer {
         palette: PaletteParam,
         typography: TypographyParam,
         effects: EffectsParam,
-      },
+      }),
       _meta: { ui: { resourceUri: RESOURCE_URI } },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     },
@@ -1230,7 +1254,7 @@ export function createServer(): McpServer {
       title: "Auto Chart",
       description:
         "Automatically detect the best chart type for arbitrary JSON data. Pass any JSON - arrays, objects, nested structures - and get the most appropriate visualization.",
-      inputSchema: {
+      inputSchema: z.object({
         title: z.string().describe("Chart title"),
         data: z.any().describe("Any JSON data - arrays, objects, key-value pairs, nested structures"),
         options: z.object({
@@ -1238,7 +1262,7 @@ export function createServer(): McpServer {
             "Force a specific chart type instead of auto-detecting"
           ),
         }).optional(),
-      },
+      }),
       _meta: { ui: { resourceUri: RESOURCE_URI } },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     },
@@ -1261,7 +1285,7 @@ export function createServer(): McpServer {
       title: "Chart from URL",
       description:
         "Fetch JSON data from a URL and automatically visualize it. The server fetches the data, detects the best chart type, and renders it interactively.",
-      inputSchema: {
+      inputSchema: z.object({
         title: z.string().describe("Chart title"),
         url: z.string().url().describe("URL that returns JSON data"),
         options: z.object({
@@ -1269,7 +1293,7 @@ export function createServer(): McpServer {
             "Force a specific chart type instead of auto-detecting"
           ),
         }).optional(),
-      },
+      }),
       _meta: { ui: { resourceUri: RESOURCE_URI } },
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
     },
@@ -1324,18 +1348,18 @@ export function createServer(): McpServer {
   //
   // The View only ever emits PNG (chart screenshots) and CSV (table data) -
   // see addPngExportButton / addCsvExportButton in src/charts/shared.ts.
-  const SAVE_FILE_ALLOWED_EXTS = new Set([".png", ".csv"]);
+  const SAVE_FILE_ALLOWED_EXTS = new Set([".png", ".csv", ".md"]);
   registerAppTool(
     server,
     "save_file",
     {
       title: "Save File",
-      description: "Save a chart export (PNG or CSV) to the user's Downloads folder. App-only - invoked by the chart View's Download buttons, not by the AI.",
-      inputSchema: {
-        filename: z.string().describe("Filename with extension (.png or .csv only)"),
+      description: "Save a chart export (PNG, CSV or a Markdown board report) to the user's Downloads folder. App-only - invoked by the chart View's Download buttons, not by the AI.",
+      inputSchema: z.object({
+        filename: z.string().describe("Filename with extension (.png, .csv or .md only)"),
         data: z.string().describe("File contents: base64-encoded binary or plain text"),
         encoding: z.enum(["base64", "utf-8"]).describe("How data is encoded"),
-      },
+      }),
       _meta: {
         ui: {
           resourceUri: RESOURCE_URI,
@@ -1408,11 +1432,13 @@ export function createServer(): McpServer {
   // -- Tool: list_chart_files (model-visible) --
   // Lists chart preview HTML files currently on disk in the temp folder.
   // Returns name, ID, size (KB), and modified timestamp for each. Read-only.
-  server.tool(
+  server.registerTool(
     "list_chart_files",
-    "List all chart preview HTML files saved on disk (in the system temp folder). These are auto-generated each time a chart is rendered and auto-cleaned after 7 days (configurable via MCP_DASHBOARDS_RETAIN_DAYS env var). Returns file metadata (id, name, size, age). Use this to audit disk usage, then call delete_chart_files to remove specific files or all of them.",
-    {},
-    { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+    {
+      description: "List all chart preview HTML files saved on disk (in the system temp folder). These are auto-generated each time a chart is rendered and auto-cleaned after 7 days (configurable via MCP_DASHBOARDS_RETAIN_DAYS env var). Returns file metadata (id, name, size, age). Use this to audit disk usage, then call delete_chart_files to remove specific files or all of them.",
+      inputSchema: z.object({}),
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+    },
     async () => {
       try {
         const entries = await fs.readdir(TEMP_DIR).catch(() => [] as string[]);
@@ -1466,15 +1492,17 @@ export function createServer(): McpServer {
   // Manually deletes chart preview HTML files. User-initiated only (the AI calls
   // this when the user explicitly asks). Scope is hard-locked to the temp subfolder
   // and the chart-{hex}.html pattern - it cannot delete anything else.
-  server.tool(
+  server.registerTool(
     "delete_chart_files",
-    "Delete chart preview HTML files saved on disk (in the system temp folder). REQUIRES the user's explicit instruction to run - it deletes files from disk and cannot be undone. Provide at least one of: chartIds (specific file IDs to delete), olderThanDays (bulk delete by age), or all=true (delete every chart file). Scope is hard-locked to mcp-dashboards temp folder; cannot touch anything else. Returns lists of successfully deleted files and per-file failures (e.g. files currently locked by an open browser).",
     {
+      description: "Delete chart preview HTML files saved on disk (in the system temp folder). REQUIRES the user's explicit instruction to run - it deletes files from disk and cannot be undone. Provide at least one of: chartIds (specific file IDs to delete), olderThanDays (bulk delete by age), or all=true (delete every chart file). Scope is hard-locked to mcp-dashboards temp folder; cannot touch anything else. Returns lists of successfully deleted files and per-file failures (e.g. files currently locked by an open browser).",
+      inputSchema: z.object({
       chartIds: z.array(z.string()).optional().describe("Specific chart IDs to delete (12-char hex strings). Each must match /^[a-f0-9]{12}$/ or it is rejected."),
       olderThanDays: z.number().int().positive().optional().describe("Delete chart files older than N days (positive integer)."),
       all: z.boolean().optional().describe("Explicit confirmation to delete ALL chart files in the temp folder. Defaults to false."),
+      }),
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
     },
-    { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
     async (args) => {
       const { chartIds, olderThanDays, all } = args;
 
@@ -1835,6 +1863,740 @@ export function createServer(): McpServer {
     return `${args.title}: ${done}/${ms.length} milestones done`;
   });
 
+  // -- Project board: the page and the tools both write through board-store.applyOps --
+  const ColumnKindEnum = z.enum(["backlog", "unstarted", "started", "done", "canceled"]);
+  const BoardColumnSchema = z.object({
+    id: z.string(),
+    label: z.string(),
+    kind: ColumnKindEnum.optional(),
+    color: z.string().optional(),
+    wip: z.number().int().positive().optional(),
+    review: z.enum(["ai", "human"]).optional(),
+  });
+  const PriorityEnum = z.enum(["none", "low", "medium", "high", "urgent"]);
+  const SectionInputSchema = z.string().nullable();
+  const SectionsSchema = z.object({
+    problem: SectionInputSchema.optional(),
+    solution: SectionInputSchema.optional(),
+    alternatives: SectionInputSchema.optional(),
+    value: SectionInputSchema.optional(),
+  });
+  const BoardCardFields = {
+    id: z.string(),
+    title: z.string().optional(),
+    column: z.string().optional(),
+    ordinal: z.number().optional(),
+    parent: z.string().nullable().optional(),
+    story: z.string().nullable().optional(),
+    kind: z.enum(["task", "bug", "feature", "chore"]).optional(),
+    priority: PriorityEnum.optional(),
+    labels: z.array(z.string()).max(20).optional(),
+    owner: z.string().nullable().optional(),
+    collaborators: z.array(z.string()).max(50).optional(),
+    workers: z.array(z.string()).max(50).optional(),
+    viewers: z.array(z.string()).max(50).optional(),
+    due: z.string().nullable().optional(),
+    estimate: z.number().nullable().optional(),
+    checks: z.array(z.union([z.string(), z.object({ id: z.string().optional(), text: z.string(), evidence: z.string().nullable().optional(), picture: z.boolean().optional() })])).max(8).optional(),
+    blockedBy: z.array(z.string()).max(50).optional(),
+    sections: SectionsSchema.optional(),
+    notes: z.string().nullable().optional(),
+    props: z.array(z.object({ key: z.string(), value: z.string() })).max(10).optional(),
+    flag: z.string().nullable().optional(),
+    decision: z.unknown().optional().describe("Text, null, or {ask, context, options[], recommended, recommendationReason, explainer, showStatusPath, replacement}"),
+    baseV: z.number().optional(),
+    rename: z.boolean().optional(),
+  };
+  const BoardCardSchema = z.object(BoardCardFields);
+  // A ticket created without an id gets the next one.
+  const BoardCardUpdateSchema = z.object({
+    ...BoardCardFields,
+    id: z.string().optional(),
+  });
+  const PolicySchema = z.object({
+    aiNeedsApproval: z.boolean().optional(),
+    aiCanComplete: z.boolean().optional(),
+    aiCanDelete: z.boolean().optional(),
+    requireDescription: z.boolean().optional(),
+    maxDescriptionWords: z.number().optional(),
+    humanReviewForBugs: z.boolean().optional(),
+    aiPeerReview: z.boolean().optional(),
+    aiAutoPick: z.boolean().optional(),
+    claimSilenceHours: z.number().optional(),
+    claimMaxHours: z.number().optional(),
+    aiReviewWaitHours: z.number().optional(),
+    roomsEnabled: z.boolean().optional(),
+  });
+  const BoardStorySchema = z.object({
+    id: z.string(),
+    title: z.string().optional(),
+    body: z.string().nullable().optional(),
+    goal: z.string().nullable().optional(),
+    owner: z.string().nullable().optional(),
+    targetDate: z.string().nullable().optional(),
+    baseV: z.number().optional(),
+  });
+  const pmUnavailable = "This connection cannot hold the Project Manager role. Ask from a chat that uses the local stdio board connection.";
+  // Op explanations live in get_board_state help.
+  const BoardOpSchema = z.discriminatedUnion("op", [
+    z.object({ op: z.literal("move"), id: z.string(), column: z.string(), ordinal: z.number().optional(), overrideReason: z.string().max(1000).optional() }),
+    z.object({ op: z.literal("upsert"), card: BoardCardUpdateSchema }),
+    z.object({ op: z.literal("claim"), id: z.string(), hours: z.number().optional() }),
+    z.object({ op: z.literal("release"), id: z.string(), rollback: z.boolean().optional(), note: z.string().nullable().optional() }),
+    z.object({ op: z.literal("extend"), id: z.string(), hours: z.number(), note: z.string() }),
+    z.object({ op: z.enum(["heartbeat", "remove", "unpick"]), id: z.string() }),
+    z.object({ op: z.literal("progress"), id: z.string(), note: z.string().nullable() }),
+    z.object({
+      op: z.literal("review"), id: z.string(), verdict: z.enum(["pass", "changes"]),
+      confidence: z.enum(["high", "medium", "low"]).optional(),
+      effort: z.enum(["glance", "read"]).optional(),
+      summary: z.string(),
+      note: z.string().nullable().optional(),
+    }),
+    z.object({ op: z.literal("drop"), id: z.string(), reason: z.string().optional(), supersededBy: z.string().optional() }),
+    z.object({ op: z.literal("pm_offer") }),
+    ...(serverOpts.pmPrincipal ? [
+      z.object({ op: z.literal("pm_drop"), id: z.string(), reason: z.string(), supersededBy: z.string().optional() }),
+      z.object({ op: z.literal("pm_triage"), id: z.string(), reason: z.string(), priority: z.enum(["none", "low", "medium", "high", "urgent"]).optional(), owner: z.string().optional(), removeBlocker: z.string().optional(), replacement: z.string().optional() }),
+      z.object({ op: z.literal("pm_review"), id: z.string(), reviewer: z.string(), reason: z.string() }),
+      z.object({ op: z.literal("pm_reorder"), ids: z.array(z.string()).min(2).max(200) }),
+    ] : []),
+    z.object({ op: z.literal("upsert_story"), story: BoardStorySchema }),
+    z.object({ op: z.literal("remove_story"), id: z.string() }),
+    z.object({ op: z.literal("request"), text: z.string(), card: z.string().nullable().optional() }),
+    z.object({ op: z.literal("resolve_request"), id: z.string(), note: z.string().nullable().optional() }),
+    z.object({ op: z.literal("evidence"), id: z.string(), check: z.string(), revision: z.number().int().positive().optional(), text: z.string().nullable().optional(), unproven: z.string().optional(), images: z.array(z.string()).max(2).optional(), before: z.array(z.string()).max(2).optional(), look: z.enum(["matches", "differs", "could_not"]).optional() }),
+    z.object({ op: z.literal("recap"), id: z.string(), result: z.string().optional(), lookedFor: z.string(), found: z.string(), next: z.string() }),
+    z.object({ op: z.literal("section"), id: z.string(), key: z.enum(["problem", "solution", "alternatives", "value"]), text: z.string().nullable().optional(), baseV: z.number().optional() }),
+    z.object({ op: z.literal("decide"), id: z.string(), text: z.string().optional(), scope: z.array(z.string()).optional(), replaces: z.array(z.string()).optional(), drop: z.array(z.object({ part: z.string(), why: z.string() })).optional(), maker: z.string().optional(), info: z.boolean().optional(), act: z.enum(["confirm", "reject", "withdraw", "answer"]).optional(), decision: z.string().optional(), why: z.string().optional(), images: z.array(z.string()).max(2).optional() }),
+    z.object({ op: z.literal("reconcile"), id: z.string(), decision: z.string(), parts: z.array(z.object({ part: z.string(), unchanged: z.string().optional() })) }),
+    z.object({ op: z.literal("comment"), id: z.string(), text: z.string() }),
+    z.object({ op: z.literal("handoff"), id: z.string(), to: z.string(), note: z.string().nullable().optional() }),
+    z.object({ op: z.literal("label_add"), name: z.string(), color: z.string().nullable().optional() }),
+    z.object({
+      op: z.literal("room_open"),
+      question: z.string(),
+      title: z.string().optional(),
+      card: z.string().nullable().optional(),
+      participants: z.array(z.object({ actor: z.string(), role: z.string(), model: z.string().optional() })).min(2).max(5),
+      chair: z.string().optional(),
+      limits: z.object({ rounds: z.number().optional(), turns: z.number().optional(), words: z.number().optional(), idleHours: z.number().optional() }).optional(),
+    }),
+    z.object({ op: z.literal("room_post"), room: z.string(), text: z.string(), re: z.number().nullable().optional(), stance: z.enum(["agree", "disagree", "builds"]).nullable().optional(), model: z.string().optional() }),
+    z.object({ op: z.literal("room_advance"), room: z.string() }),
+    z.object({ op: z.literal("room_close"), room: z.string(), synthesis: z.object({ agree: z.array(z.string()).optional(), disagree: z.array(z.string()).optional(), outliers: z.array(z.string()).optional(), text: z.string().nullable().optional(), cites: z.array(z.number()).optional() }).nullable().optional() }),
+  ]);
+  // Shows the first notes plus a count.
+  const capNotes = (notes: string[], max = 12): string =>
+    notes.length > max ? `${notes.slice(0, max).join("; ")}; ... and ${notes.length - max} more note(s)` : notes.join("; ");
+  const BoardRefSchema = {
+    boardId: z.string().optional(),
+    stateFile: z.string().optional(),
+  };
+
+  registerAppTool(
+    server,
+    "render_board",
+    {
+      title: "Project Board",
+      description: "Create or reopen a shared local-file project board; give the user its link. Flow: To Do, In Progress, Review, Done. Read get_board_state help:true first. Claim real work, prove checks, recap and hand in; another agent reviews, then a person approves. Never self-review. Re-render fills empty fields only. actor is a declared label, not verified identity. People join on the page.",
+      inputSchema: z.object({
+        boardId: z.string().describe("Short stable slug, e.g. launch-q4, website-v2"),
+        title: z.string().describe("Board title"),
+        subtitle: z.string().optional(),
+        stateFile: z.string().describe("Absolute JSON file path, new or existing board; keep inside the project, gitignored"),
+        actor: z.string().describe("Your stable agent label. Humans join on the page"),
+        boardMode: z.enum(["personal", "shared"]).optional().describe("New board only: personal (default) one human; shared has human-managed roles and AI permissions"),
+        admin: z.string().optional().describe("New shared board: human admin name; otherwise a person claims admin after setup"),
+        policy: PolicySchema.optional().describe("New board policy. Later changed by people in settings"),
+        labels: z.array(z.union([z.string(), z.object({ name: z.string(), color: z.string().optional() })])).max(50).optional().describe("Seed the board's label list (humans pick from it instead of typing)"),
+        columns: z.array(BoardColumnSchema).optional().describe("Board columns in order. Default: To Do, In Progress, Review, Done"),
+        cards: z.array(BoardCardSchema).optional().describe("Plan as tickets. New ids created; existing only filled where empty"),
+        stories: z.array(BoardStorySchema).optional().describe("Stories (epics with a narrative). New ones are created; existing ones are only filled where empty"),
+        cardMode: z.enum(["merge", "replace"]).optional().describe("merge (default) keeps tickets you did not list; replace removes them, which needs the board's aiCanDelete policy"),
+        estimateUnit: z.enum(["points", "hours", "days"]).optional().describe("New boards only: what an estimate counts: points (relative effort, the default), hours or days. Shown on every card"),
+        guide: z.string().optional().describe("New board: human working agreement shown to every agent; later edited in settings"),
+        expectedVersion: z.number().optional().describe("Refuse to write if the board has moved past this version (pass the version you last read)"),
+        staleAfterDays: z.number().optional().describe("Days without movement before a card is flagged STALE. Default 3"),
+        interval: z.number().optional().describe("Poll seconds. Default 2"),
+        theme: ThemeParam.describe("Theme preset; see render_theme_catalog"),
+        palette: PaletteParam.describe("Palette override"),
+        typography: TypographyParam.describe("Typography preset"),
+        effects: EffectsParam.describe("Effects preset"),
+        offline: OfflineParam.describe("No external font requests. Default false"),
+      }),
+      _meta: { ui: { resourceUri: RESOURCE_URI } },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    },
+    async (args): Promise<CallToolResult> => {
+      try {
+        const boardId = cleanBoardId(args.boardId);
+        const file = await canonicalStateFile(args.stateFile);
+        if (args.cardMode === "replace" && !args.cards) {
+          return { content: [{ type: "text", text: "cardMode=replace requires the cards array (pass [] only if you really want to remove every ticket)." }], isError: true };
+        }
+        const meta = {
+          interval: args.interval,
+          theme: args.theme,
+          palette: args.palette,
+          typography: args.typography ?? "system",
+          effects: args.effects,
+          offline: args.offline || process.env.MCP_DASHBOARDS_OFFLINE === "1" ? true : undefined,
+        };
+        if (args.admin && actorKey(args.admin) === actorKey(args.actor)) {
+          return { content: [{ type: "text", text: "render_board refused: admin is the human who runs the board, not the AI calling this tool. Leave admin out; on a shared board the first person who opens it claims it." }], isError: true };
+        }
+        const already = getRegisteredBoard(boardId);
+        if (already && already.file !== file) {
+          return { content: [{ type: "text", text: `render_board refused: board id "${boardId}" is already open in this session for a different state file. Pick another boardId, or pass the same stateFile as before.` }], isError: true };
+        }
+        const { state, result, kept, ignored, notRecreated } = await withBoardFile(file, async () => {
+          let state = await loadBoardLive(file);
+          const kept: string[] = [];
+          const notRecreated: string[] = [];
+          let ignored: string[] = [];
+          if (state && args.expectedVersion !== undefined && state.version !== args.expectedVersion) {
+            const result: ApplyResult = { ok: false, version: state.version, error: "stale_version", message: `Board is at version ${state.version}, you expected ${args.expectedVersion}. Read the board again and re-apply.`, changed: [] };
+            return { state, result, kept, ignored, notRecreated };
+          }
+          const init = { boardId, title: args.title, subtitle: args.subtitle, columns: args.columns, staleAfterDays: args.staleAfterDays, mode: args.boardMode, admin: args.admin, policy: args.policy, estimateUnit: args.estimateUnit, guide: args.guide, guideBy: args.actor };
+          if (!state) state = createBoard(init);
+          else ignored = updateBoardMeta(state, init, args.actor).ignored;
+          const ops: BoardOp[] = [];
+          for (const l of args.labels ?? []) {
+            const name = (typeof l === "string" ? l : l.name)?.trim();
+            if (!name || state.labels[name]) continue;
+            if (state.labelsRemoved?.[name]) { notRecreated.push(`label "${name}" (removed by ${state.labelsRemoved[name].by})`); continue; }
+            ops.push(typeof l === "string" ? { op: "label_add", name: l } : { op: "label_add", name: l.name, color: l.color });
+          }
+          for (const s of args.stories ?? []) {
+            const existing = state.stories[s.id];
+            if (!existing && state.tombstones.some((t) => t.kind === "story" && t.id === s.id)) { notRecreated.push(`story ${s.id}`); continue; }
+            if (!existing) { ops.push({ op: "upsert_story", story: s }); continue; }
+            const fill: Record<string, unknown> = { id: s.id };
+            for (const k of ["body", "goal", "owner", "targetDate"] as const) if (s[k] && !existing[k]) fill[k] = s[k];
+            if (Object.keys(fill).length > 1) ops.push({ op: "upsert_story", story: fill as { id: string } });
+          }
+          for (const c of args.cards ?? []) {
+            const existing = state.cards[c.id];
+            if ((!existing && state.tombstones.some((t) => t.kind === "card" && t.id === c.id)) || existing?.hiddenFromAi) { notRecreated.push(c.id); continue; }
+            if (!existing) {
+              const labels = (c.labels ?? []).filter((l) => !state!.labelsRemoved?.[l] || state!.labels[l]);
+              ops.push({ op: "upsert", card: labels.length === (c.labels ?? []).length ? c : { ...c, labels } });
+              continue;
+            }
+            const f = fillOnlyInput(existing, c as CardInput, (id) => state!.actors[id]?.kind === "ai");
+            if (f.input) ops.push({ op: "upsert", card: f.input });
+            if (f.skipped) kept.push(c.id);
+          }
+          if (args.cardMode === "replace") {
+            const keep = new Set((args.cards ?? []).map((c) => c.id));
+            for (const id of Object.keys(state.cards)) if (!keep.has(id) && !state.cards[id].hiddenFromAi) ops.push({ op: "remove", id });
+          }
+          const result = applyOps(state, ops, { actor: args.actor, actorKind: "ai", session: serverOpts.aiSession });
+          if (result.ok) await saveBoard(file, state);
+          else state = (await loadBoardLive(file)) ?? state;
+          return { state, result, kept, ignored, notRecreated };
+        });
+        const delivered: string[] = [];
+        if (!result.ok) {
+          const refusedDigest = summarizeBoard(state, undefined, true, args.actor, { delivered, shown: delivered });
+          await markSeen(file, args.actor, delivered);
+          return {
+            content: [{ type: "text", text: `Board write refused (${result.error}): ${result.message}\n\n${refusedDigest}` }],
+            isError: true,
+          };
+        }
+        // Register only after the write succeeded.
+        const reg = registerBoard(boardId, file, meta, await knownBoardToken(file));
+        const resultNotes = result.notes?.length ? `\nNotes: ${capNotes(result.notes)}` : "";
+        const keptNote = (kept.length ? `\nLeft as they are on the board (re-rendering never moves or overwrites an existing ticket; use update_board to change it on purpose): ${kept.slice(0, 30).join(", ")}${kept.length > 30 ? ` and ${kept.length - 30} more` : ""}.` : "") +
+          (ignored.length ? `\nNot changed: ${ignored.join(", ")}. On an existing board these belong to the humans (People and settings).` : "") +
+          (notRecreated.length ? `\nNot re-created (someone removed these from the board; file a ticket again without an id if the work is still needed): ${notRecreated.slice(0, 30).join(", ")}${notRecreated.length > 30 ? ` and ${notRecreated.length - 30} more` : ""}.` : "");
+        // No HTML file or state in the result: the page fetches the board from the server.
+        const board = process.env.MCP_DASHBOARDS_DISABLE_PREVIEW === "1" ? null : await boardLink(boardId, reg).catch(() => null);
+        const link = board?.url ?? null;
+        const port = board?.port ?? null;
+        const text =
+          (link ? `Board for the user: ${link}\n(Give the user this link: it opens the live board. ${board!.stable ? "It stays the same across restarts and sessions; if the page says the board is not open, any board tool call opens it again." : "It works while this server process runs; after a restart, render again."})\n\n` : "") +
+          `${summarizeBoard(state, undefined, true, args.actor, { delivered, shown: delivered })}${resultNotes}${keptNote}\nState file: ${file}\n` +
+          `\nNext time: get_board_state with stateFile, actor=${args.actor}, sinceVersion=${state.version}${versionCheck(state, state.version) ? ` and sinceCheck="${versionCheck(state, state.version)}"` : ""} shows what changed (humans may have moved, queued or reopened things).`;
+        await markSeen(file, args.actor, delivered);
+        // structuredContent carries the link and digest; the page's write token goes in _meta only.
+        const chartData = {
+          link,
+          digest: text,
+          type: "board",
+          boardId,
+          ...(board && board.pathId !== boardId ? { boardPath: board.pathId } : {}),
+          title: state.title,
+          subtitle: state.subtitle,
+          endpoint: port ? `http://127.0.0.1:${port}` : null,
+          ...meta,
+          version: state.version,
+          columns: state.columns,
+          staleAfterDays: state.staleAfterDays,
+        };
+        return { content: [{ type: "text", text }], structuredContent: chartData, _meta: { "mcp-dashboards/board": { token: reg.token } } };
+      } catch (err: any) {
+        return { content: [{ type: "text", text: `render_board failed: ${err.message}` }], isError: true };
+      }
+    },
+  );
+
+  // Board link for a read; null when the id is already served for another file.
+  async function boardLinkFor(boardId: string, file: string): Promise<string | null> {
+    if (process.env.MCP_DASHBOARDS_DISABLE_PREVIEW === "1") return null;
+    const known = getRegisteredBoard(boardId);
+    if (known && known.file !== file) return null;
+    const reg = known ?? registerBoard(boardId, file, { typography: "system" }, await knownBoardToken(file));
+    return (await boardLink(boardId, reg).catch(() => null))?.url ?? null;
+  }
+
+  // Ticket version each agent last read in full; its later edit is checked against it.
+  const readCardV = new Map<string, number>();
+  const readKey = (file: string, actor: string, id: string) => JSON.stringify([file, actor, id]);
+  // Card versions each agent last saw; a card now older or missing means the board was restored.
+  const lastView = new Map<string, Record<string, [number, string]>>();
+  const viewKey = (file: string, actor: string) => JSON.stringify([file, actor]);
+  function wentBack(file: string, actor: string, state: BoardState): boolean {
+    const prev = lastView.get(viewKey(file, actor));
+    if (!prev) return false;
+    const removed = new Set(state.tombstones.filter((t) => t.kind === "card").map((t) => t.id));
+    // Creation time is compared too, since a restore can reuse an id.
+    const back = Object.entries(prev).some(([id, [v, created]]) => { const c = state.cards[id]; return c ? c.v < v || c.createdAt !== created : !removed.has(id); });
+    if (back) forgetReads(file, actor);
+    return back;
+  }
+  function forgetReads(file: string, actor: string): void {
+    for (const k of [...readCardV.keys()]) { const [f, a] = JSON.parse(k); if (f === file && a === actor) readCardV.delete(k); }
+    seenBasis.delete(viewKey(file, actor));
+  }
+  // Last read basis token shown to each actor per ticket; oldest entries drop first.
+  const seenBasis = new Map<string, Map<string, string>>();
+  function rememberBasis(file: string, actor: string, tokens: string[]): void {
+    const key = viewKey(file, actor);
+    const mine = seenBasis.get(key) ?? new Map<string, string>();
+    seenBasis.delete(key);
+    for (const t of tokens) {
+      const p = parseBasis(t);
+      if (!p) continue;
+      mine.delete(p.card);
+      mine.set(p.card, t);
+      if (mine.size > 200) mine.delete(mine.keys().next().value as string);
+    }
+    seenBasis.set(key, mine);
+    if (seenBasis.size > 50) seenBasis.delete(seenBasis.keys().next().value as string);
+  }
+  // sinceCheck detects that the version read was replaced.
+  function restoredSince(file: string, actor: string | undefined, state: BoardState, since: number | undefined, check: string | undefined): boolean {
+    if (since === undefined || !check) return false;
+    const now = versionCheck(state, since);
+    const restored = now !== undefined && now !== check;
+    if (restored && actor) forgetReads(file, actor);
+    return restored;
+  }
+  function nextRead(state: BoardState, actor?: string): string {
+    const check = versionCheck(state, state.version);
+    return `Next read: get_board_state with sinceVersion=${state.version}${check ? `, sinceCheck="${check}"` : ""}${actor ? ` and actor=${actor}` : ""}.`;
+  }
+  function rememberView(file: string, actor: string, view: BoardState): void {
+    lastView.set(viewKey(file, actor), Object.fromEntries(Object.values(view.cards).map((c) => [c.id, [c.v, c.createdAt] as [number, string]])));
+  }
+  const WENT_BACK = "THE BOARD WENT BACK since your last read: it was restored or replaced (for example from a backup), so tickets you saw are older or gone. This is the full board; re-plan from it, and read tickets again before editing them.";
+
+  // A ticket in full; printed comments and send-backs are recorded in shown/delivered.
+  function decisionDetails(state: BoardState, id: string, decision: string, complete: boolean): string {
+    const record = state.decisions?.[decision];
+    const card = state.cards[id];
+    const mentions = (rec: NonNullable<typeof record>) => [...rec.scope, ...(rec.dropped ?? []).map((d) => d.part)].some((part) => splitScope(state, part).card === id);
+    const applies = card?.decisions?.includes(decision) || (record && mentions(record));
+    if (!record || !applies) return `${decision}: no applicable decision (or it is hidden from you)`;
+    const visible = decisionView(state, record, true);
+    if ("hidden" in visible) return `${decision}: a decision needs a person's action; its details are not visible to this agent.`;
+    const history = card?.decisions ?? Object.values(state.decisions ?? {}).filter(mentions).sort((a, b) => Number(a.id.slice(1)) - Number(b.id.slice(1))).map((r) => r.id);
+    const at = history.indexOf(decision);
+    const links = decisionLinks(state, decision);
+    const meta = `${visible.status}; ${visible.source === "reported" ? `reported human choice${visible.maker ? ` attributed to ${visible.maker}` : ""}` : visible.source === "human" ? "human-confirmed choice" : "AI choice"}; recorded by ${visible.by} (${visible.kind})`;
+    const lines = [`Decision ${decision} [${meta}]`, visible.text, `Scope: ${visible.scope.join(", ")}${visible.info ? " (information, not a requirement change)" : ""}`];
+    if (links?.previous.length) lines.push(`Replaces: ${links.previous.join(", ")}`);
+    if (links?.next) lines.push(`Replaced by: ${links.next}`);
+    lines.push(`History: previous ${at > 0 ? history[at - 1] : "none"}; next ${at >= 0 && at < history.length - 1 ? history[at + 1] : "none"}. Read get_board_state cards: ["${id}"], decision: "D-number".`);
+    if (complete) {
+      const { text: _text, ...details } = visible;
+      lines.push(`Full record: ${JSON.stringify(details)}`);
+    }
+    return lines.join("\n");
+  }
+
+  function cardDetails(state: BoardState, ids: string[], keys: { shown: string[]; delivered: string[] } = { shown: [], delivered: [] }, file?: string, selectedDecision?: string, decisionState: BoardState = state, selectedCheck?: string): string {
+    const col = (id: string) => state.columns.find((c) => c.id === id)?.label ?? id;
+    const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}...` : s);
+    const out: string[] = [];
+    for (const id of ids.slice(0, 20)) {
+      const c: BoardCard | undefined = state.cards[id];
+      if (!c) {
+        const deleted = selectedDecision && decisionState.tombstones.some((t) => t.id === id && t.kind === "card" && !t.hidden);
+        out.push(deleted ? decisionDetails(decisionState, id, selectedDecision, true) : `${id}: no such ticket (or it is hidden from you)`);
+        continue;
+      }
+      const meta = [col(c.column), c.kind ?? "task", c.priority && c.priority !== "none" ? `priority ${c.priority}` : "", c.owner ? `owner ${c.owner}` : "no owner",
+        c.workers.length ? `working: ${c.workers.join(", ")}` : "", c.due ? `due ${c.due}` : "", typeof c.estimate === "number" ? `estimate ${c.estimate} ${state.estimateUnit === "points" ? (c.estimate === 1 ? "point" : "points") : state.estimateUnit === "hours" ? (c.estimate === 1 ? "hour" : "hours") : (c.estimate === 1 ? "day" : "days")}` : "",
+        c.labels?.length ? `labels ${c.labels.join(", ")}` : "", c.story ? `story ${c.story}` : "", c.parent ? `subtask of ${c.parent}` : "",
+        c.blockedBy?.length ? `blocked by ${c.blockedBy.join(", ")}` : "", c.flag ? `FLAGGED: ${c.flag}` : "",
+        c.dropped ? `DROPPED by ${c.dropped.by}${c.dropped.supersededBy ? `, superseded by ${state.cards[c.dropped.supersededBy] ? c.dropped.supersededBy : "a ticket hidden from you"}` : ""}${c.dropped.reason ? `: ${c.dropped.reason}` : ""}` : "",
+        ((r) => (r.length ? `replaces ${r.join(", ")}` : ""))(Object.values(state.cards).filter((x) => x.dropped?.supersededBy === c.id).map((x) => x.id)), c.decision ? `WAITS FOR A PERSON'S DECISION (asked by ${c.decision.by}): ${c.decision.ask}` : "",
+        c.resume ? `continues ${c.resume.from}'s work: keep its approach${c.resume.note ? ` (its last note: "${c.resume.note}")` : ""}` : "", c.queued ? `queued ${c.queued.for ? `for ${c.queued.for}` : "for the AI"} by ${c.queued.by}` : ""].filter(Boolean).join(" | ");
+      out.push(`${c.id} "${c.title}" (v${c.v}) [${meta}]`);
+      const ask = c.decision;
+      if (ask?.context) out.push(`  Decision context: ${ask.context}`);
+      if (ask?.options?.length) {
+        out.push(`  Options awaiting a person's choice: ${ask.options.map((o) => `${o.id}: ${o.label}${o.detail ? ` (${o.detail})` : ""}`).join(" | ")}`);
+        if (ask.recommended) out.push(`  Recommendation: ${ask.recommended}${ask.recommendationReason ? ` (${ask.recommendationReason})` : ""}`);
+      }
+      const explainer = ask && explainerSummary(ask);
+      if (explainer) out.push(`  ${explainer}`);
+      const proposal = ask && replacementSummary(ask);
+      if (proposal) out.push(`  ${proposal}`);
+      out.push(`  Read basis: ${basisOf(c)} (send in update_board basis: ["${basisOf(c)}"] for edits, proof, recap, hand-in, PASS or approval)`);
+      const aligned = alignmentOf(decisionState, decisionState.cards[id] ?? c);
+      if (aligned.pending.length) out.push(`  Decision needs a person's action: ${aligned.pending.join(", ")}. Existing proof is retained while the report is pending.`);
+      if (aligned.open.length) out.push(`  Needs alignment: ${aligned.open.map((i) => `${i.d} ${i.part === "*" ? "whole ticket" : i.part}`).join(", ")}. Update each affected part, or reconcile it unchanged with a reason.`);
+      if (aligned.staleChecks.length || aligned.staleRecap || aligned.staleReview) out.push(`  Out of date: ${[...aligned.staleChecks.map((k) => `${k} proof`), ...(aligned.staleRecap ? ["recap"] : []), ...(aligned.staleReview ? ["AI review"] : [])].join(", ")}; provide fresh proof, recap or review before settlement.`);
+      if (selectedDecision) {
+        out.push(decisionDetails(decisionState, id, selectedDecision, true));
+        const record = decisionState.decisions?.[selectedDecision];
+        if (record && (c.decisions?.includes(record.id) || record.scope.some((part) => splitScope(decisionState, part).card === id))) {
+          const key = seenKey.decision(id, decisionView(decisionState, record, true));
+          keys.shown.push(key); keys.delivered.push(key);
+        }
+      } else {
+        const { current, earlier } = cardDecisions(decisionState, decisionState.cards[id] ?? c, true);
+        let budget = 2400;
+        const omitted: string[] = [];
+        for (const record of current) {
+          const detail = decisionDetails(decisionState, id, record.id, false);
+          if (detail.length > budget) { omitted.push(record.id); continue; }
+          out.push(detail);
+          const key = seenKey.decision(id, record);
+          keys.shown.push(key); keys.delivered.push(key);
+          budget -= detail.length;
+        }
+        if (omitted.length) out.push(`  ${omitted.length} more current decision${omitted.length === 1 ? "" : "s"}: ${omitted.join(", ")}. Read one in full with get_board_state cards: ["${id}"], decision: "${omitted[0]}".`);
+        if (earlier.length) out.push(`  Earlier decisions (${earlier.length}): ${earlier.join(", ")}. Read one in full with get_board_state cards: ["${id}"], decision: "${earlier[0]}".`);
+      }
+      const utc = (iso: string) => `${iso.slice(0, 16).replace("T", " ")} UTC`;
+      const st = statusOf(state, c);
+      out.push(`  Status: ${st.label}${st.waiting?.to ? ` (${st.waiting.to})` : ""}`);
+      if (st.waiting) out.push(`  Waiting: ${st.waiting.kind === "returned" ? `sent back by ${st.waiting.by} at ${utc(st.waiting.at)}` : `the claim of ${st.waiting.from ?? st.waiting.to ?? "its holder"} (attempt ${st.waiting.attempt}) ended at ${utc(st.waiting.at)}${st.waiting.virtual ? " (by the clock; the board has not saved that yet)" : ""}`}: ${st.waiting.reason}${st.waiting.to ? `. ${st.waiting.to} claims it again to continue; nothing is running` : "; a person continues it"}`);
+      if (c.claim) out.push(`  Claim: ${c.claim.by} (attempt ${c.claim.attempt}) since ${utc(c.claim.at)}; ends ${utc(new Date(claimEndsAt(state, c.claim)).toISOString())} (${c.claim.declared ? "the hours it declared" : `${state.policy.claimSilenceHours} h after the holder's last write at ${utc(c.claim.heartbeat)}, at most until ${utc(c.claim.deadline)}`})${c.claim.origin ? "; the board does not record whether the agent started this claim or the board made it at a send-back" : ""}`);
+      for (const e of (c.expired ?? []).slice(-3)) out.push(`  Ended claim: ${e.by} (attempt ${e.attempt}) at ${utc(e.at)}: ${e.reason}${e.kept ? ", work kept" : ", rolled back"}${e.cleared ? "" : " (that agent must claim again before writing)"}`);
+      for (const k of SECTION_KEYS) {
+        const s = c.sections[k];
+        out.push(`  ${SECTION_LABELS[k]}: ${s.text || "(empty)"}`);
+      }
+      for (const k of c.checks ?? []) {
+        const names = (list?: Array<{ file: string; removed?: string }>) => (list ?? []).map((i) => (i.removed ? "(removed)" : i.file)).join(", ");
+        const pics = names(k.evidence?.images);
+        out.push(`  Check ${k.id} revision ${k.revision ?? 1}${k.picture ? " (picture asked)" : ""}: ${k.text}${k.evidence ? ` | evidence (${k.evidence.by}): ${k.evidence.text}` : k.unproven ? ` | NOT PROVEN (${k.unproven.by}): ${k.unproven.reason}` : " | no evidence yet"}${pics ? ` | pictures: ${pics}` : k.picture && k.evidence ? " | no picture" : ""}${k.before?.length ? ` | before: ${names(k.before)}` : ""}${k.look ? ` | LOOK (${k.look.by}, screen checker): ${k.look.result}: ${k.look.note}${k.look.images?.length ? ` (${names(k.look.images)})` : ""}` : ""}`);
+      }
+      const archive = c.checkArchive ?? [];
+      if (selectedCheck) {
+        const match = /^(K\d+)(?:@([1-9]\d*))?$/.exec(selectedCheck);
+        const candidates = match ? [...archive, ...(c.checks ?? [])].filter((k) => k.id === match[1] && (!match[2] || (k.revision ?? 1) === Number(match[2]))) : [];
+        out.push(candidates.length ? `  Check history ${selectedCheck}: ${JSON.stringify(candidates)}` : `  No retained check version ${selectedCheck} on ${id}`);
+      } else if (archive.length) {
+        const refs = [...new Set(archive.map((k) => `${k.id}@${k.revision ?? 1}`))];
+        out.push(`  Earlier check versions (${refs.length}): ${refs.slice(0, 8).join(", ")}${refs.length > 8 ? `; ${refs.length - 8} more` : ""}. Read a check's retained history with get_board_state cards: ["${id}"], check: "K-number"; select a revision with check: "${refs[0]}".`);
+      }
+      if (file && [...(c.checks ?? []), ...(selectedCheck ? archive : [])].some((k) => [...(k.evidence?.images ?? []), ...(k.before ?? []), ...(k.look?.images ?? [])].some((i) => !i.removed))) out.push(`  Pictures are in ${mediaDir(file)} (open one only if a check depends on what it shows)`);
+      if (c.recap) out.push(`  Recap (${c.recap.by}${recapIsOld(c) ? ", from before it was sent back" : ""}): ${c.recap.result ? `result: ${c.recap.result} | ` : ""}looked for: ${c.recap.lookedFor} | found: ${c.recap.found} | next: ${c.recap.next}`);
+      if (c.notes) out.push(`  Notes: ${c.notes}`);
+      if (st.now) out.push(`  Now: "${st.now.note}" (${st.now.by}, ${st.now.at})`);
+      else if (st.earlier) out.push(`  Earlier progress, not current (written before the latest claim, return, review or hand-in): "${st.earlier.note}" (${st.earlier.by}, ${st.earlier.at})`);
+      if (c.aiReview) out.push(`  AI review: ${c.aiReview.status}${c.aiReview.by ? ` by ${c.aiReview.by}` : ""}${c.aiReview.confidence ? ` (${c.aiReview.confidence} confidence, ${c.aiReview.effort === "glance" ? "quick look advised" : "a human should read it"})` : ""}${c.aiReview.session === "same" ? ", same chat" : ""}${c.aiReview.summary ? `: ${c.aiReview.summary}` : ""}${c.aiReview.note ? `${c.aiReview.summary ? " | detail" : ""}: ${c.aiReview.note}` : ""}`);
+      for (const r of (c.reviews ?? []).slice(-5)) {
+        out.push(`  Review ${r.at.slice(0, 16)}: ${r.by} (${r.kind}) ${r.verdict}${r.summary ? `: ${r.summary}` : ""}${r.note ? `${r.summary ? " | detail" : ""}: ${r.note}` : ""}`);
+        if (r.kind === "human" && r.verdict === "changes") { keys.shown.push(seenKey.back(c.id, r.at)); keys.delivered.push(seenKey.back(c.id, r.at)); }
+      }
+      if (c.waiting) { const key = c.waiting.kind === "returned" ? seenKey.back(c.id, c.waiting.at) : seenKey.ended(c.id, c.waiting.attempt); keys.shown.push(key); keys.delivered.push(key); }
+      // Skip changes already shown as check proof, and the creation.
+      const nowSaid = new Set((c.checks ?? []).map((k) => (k.evidence ? `${k.id} evidence: ${k.evidence.text}` : k.unproven ? `${k.id} not proven: ${k.unproven.reason}` : "")));
+      const told = (c.changes ?? []).filter((ch) => ch.field !== "created" && !(ch.field.startsWith("checks:") && ch.to !== undefined && nowSaid.has(ch.to)));
+      for (const ch of told.slice(-6)) out.push(`  Changed ${ch.at.slice(0, 16)} by ${ch.by}: ${ch.field}${ch.from !== undefined ? ` from "${clip(ch.from, 120)}"` : ""}${ch.to !== undefined ? ` to "${clip(ch.to, 120)}"` : ""}`);
+      const comments = c.comments ?? [];
+      if (comments.length > 5) out.push(`  (${comments.length - 5} earlier comment${comments.length - 5 === 1 ? "" : "s"} on the board page)`);
+      for (const m of comments.slice(-5)) {
+        out.push(`  Comment ${m.id} ${m.at.slice(0, 16)} by ${m.by} (${m.kind}): ${m.kind === "human" ? m.text : clip(m.text, 300)}`);
+        if (m.kind === "human") { keys.shown.push(seenKey.comment(c.id, m.id)); keys.delivered.push(seenKey.comment(c.id, m.id)); } else keys.shown.push(seenKey.note(c.id, m.id));
+      }
+      const kids = Object.values(state.cards).filter((k) => k.parent === c.id);
+      if (kids.length) out.push(`  Subtasks: ${kids.map((k) => `${k.id} (${col(k.column)})`).join(", ")}`);
+      const reqs = Object.values(state.requests).filter((r) => r.card === c.id && r.status === "open");
+      for (const r of reqs) out.push(`  Open request ${r.id} by ${r.by}: "${r.text}"`);
+    }
+    return out.join("\n");
+  }
+
+  server.registerTool(
+    "get_board_state",
+    {
+      description: "Read your board digest, tickets, changes, or help. Use help:true before writing.",
+      inputSchema: z.object({
+      ...BoardRefSchema,
+      actor: z.string().optional(),
+      sinceVersion: z.number().optional(),
+      sinceCheck: z.string().max(40).optional(),
+      cards: z.array(z.string()).max(20).optional(),
+      decision: z.string().optional(),
+      check: z.string().optional(),
+      rooms: z.array(z.string()).max(10).optional(),
+      digest: z.boolean().optional(),
+      peek: z.boolean().optional(),
+      help: z.union([z.boolean(), z.enum(["all", ...HELP_TOPICS])]).optional(),
+      full: z.boolean().optional(),
+      activity: z.number().int().min(1).max(1000).optional(),
+      }),
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+    },
+    async (args) => {
+      try {
+        if (args.help) {
+          const pmStatus = args.help !== "pm" ? "" : serverOpts.pmPrincipal
+            ? "\n\nThis connection can request the Project Manager role. Only a person can appoint it, in People and settings on the board."
+            : `\n\n${pmUnavailable}`;
+          return { content: [{ type: "text", text: boardHelp(args.help) + pmStatus }] };
+        }
+        if (args.check && (args.cards?.length !== 1 || args.decision)) return { content: [{ type: "text", text: 'A check read needs exactly one ticket and no decision selector: cards: ["ticket-id"], check: "K1" (all its retained versions) or check: "K1@2" (one revision).' }], isError: true };
+        if (args.decision && args.cards?.length !== 1) return { content: [{ type: "text", text: 'A decision read needs exactly one ticket: cards: ["ticket-id"], decision: "D-number".' }], isError: true };
+        const file = await resolveBoardFile(args);
+        const state = await withBoardFile(file, () => loadBoardLive(file));
+        if (!state) return { content: [{ type: "text", text: `No board state at ${file}` }], isError: true };
+        if (args.peek) {
+          if (!args.actor) return { content: [{ type: "text", text: "peek needs actor: your id" }], isError: true };
+          const back = wentBack(file, args.actor, state) || restoredSince(file, args.actor, state, args.sinceVersion, args.sinceCheck);
+          return { content: [{ type: "text", text: `${back ? "THE BOARD WENT BACK since your last read: read it in full. " : ""}${peekBoard(state, args.actor)}` }] };
+        }
+        const back = (!!args.actor && wentBack(file, args.actor, state)) || restoredSince(file, args.actor, state, args.sinceVersion, args.sinceCheck);
+        const since = back ? undefined : args.sinceVersion;
+        const aiView = viewFor(state, true);
+        if (args.actor) rememberView(file, args.actor, aiView);
+        // A cards or rooms read returns only those, unless the digest is also asked for.
+        const targeted = !!(args.cards?.length || args.rooms?.length);
+        const withDigest = !targeted || !!args.digest || !!args.full;
+        const keys = { shown: [] as string[], delivered: [] as string[] };
+        const parts: string[] = [];
+        if (withDigest) {
+          const link = await boardLinkFor(state.boardId, file);
+          parts.push(`${link ? `Board for the user: ${link}\n` : ""}${back ? `${WENT_BACK}\n` : ""}${summarizeBoard(state, since, true, args.actor, keys)}`);
+        } else {
+          parts.push(`${back ? `${WENT_BACK}\n` : ""}Board "${aiView.title}" (${aiView.boardId}) v${aiView.version}: ${Object.keys(aiView.cards).length} cards.`);
+        }
+        if (args.cards?.length) parts.push(cardDetails(aiView, args.cards, keys, file, args.decision, state, args.check));
+        if (args.rooms?.length) parts.push(roomText(state, args.rooms, args.actor));
+        await markSeen(file, args.actor, keys.shown);
+        if (args.actor) {
+          const read = args.full && since === undefined ? Object.keys(aiView.cards) : (args.cards ?? []);
+          for (const id of read) if (aiView.cards[id]) readCardV.set(readKey(file, args.actor, id), aiView.cards[id].v);
+          // Only tickets actually printed: the first 20 of a cards read, or all of a full read.
+          const surfaced = args.full && since === undefined ? Object.keys(aiView.cards) : (args.cards ?? []).slice(0, 20);
+          rememberBasis(file, args.actor, surfaced.flatMap((id) => (aiView.cards[id] ? [basisOf(aiView.cards[id])] : [])));
+        }
+        parts.push(nextRead(state, args.actor));
+        const text = parts.join("\n\n");
+        if (!args.full) return { content: [{ type: "text", text }] };
+        const sinceCheck = versionCheck(state, state.version);
+        const delta = since !== undefined ? boardDelta(state, since, true) : undefined;
+        const allActivity = delta ? delta.activity : aiView.activity;
+        const activity = allActivity.slice(-(args.activity ?? 100));
+        const window = activity.length < allActivity.length ? `\nActivity: the newest ${activity.length} of ${allActivity.length} entries; activity: n asks for up to 1000.` : "";
+        const digest = `${text}${window}\nThis activity is recent only. Use get_board_activity for older retained entries.`;
+        const structured = delta
+          ? { digest, ...delta, activity, health: boardHealth(aiView), sinceCheck }
+          : { digest, state: { ...aiView, activity, bases: Object.values(aiView.cards).map(basisOf) }, health: boardHealth(aiView), sinceCheck };
+        return { content: [{ type: "text", text: digest }], structuredContent: structured as Record<string, unknown> };
+      } catch (err: any) {
+        return { content: [{ type: "text", text: `get_board_state failed: ${err.message}` }], isError: true };
+      }
+    },
+  );
+
+  server.registerTool(
+    "get_board_activity",
+    {
+      description: "Read retained board activity, newest first, without changing the board. Pass nextCursor as cursor for older entries.",
+      inputSchema: z.object({ ...BoardRefSchema, limit: z.number().int().min(1).max(100).optional(), cursor: z.string().max(98).optional() }),
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async ({ limit, cursor, ...ref }) => {
+      try {
+        const page = await readBoardActivity(await resolveBoardFile(ref, false), limit ?? 30, cursor);
+        return { content: [{ type: "text", text: JSON.stringify(page) }], structuredContent: page };
+      } catch (err) {
+        const text = err instanceof BoardError ? err.message : "Board activity could not be read. Check the board reference and retry.";
+        return { content: [{ type: "text", text }], isError: true };
+      }
+    },
+  );
+
+  server.registerTool(
+    "update_board",
+    {
+      description: "Write atomically. Read get_board_state help:true first.",
+      inputSchema: z.object({
+        ...BoardRefSchema,
+        actor: z.string(),
+        expectedVersion: z.number().optional(),
+        basis: z.array(z.string()).optional(),
+        ops: z.array(BoardOpSchema).min(1).max(200),
+      }),
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
+    },
+    async (args) => {
+      try {
+        if (!serverOpts.pmPrincipal && args.ops.some((op) => op.op === "pm_offer")) {
+          return { content: [{ type: "text", text: pmUnavailable }], isError: true };
+        }
+        const file = await resolveBoardFile(args);
+        const out = await withBoardFile(file, async () => {
+          if (args.ops.some((op) => op.op === "pm_reorder")) {
+            const snapshot = await loadBoardForReorder(file);
+            if (!snapshot) return null;
+            const { state } = snapshot;
+            const before = state.version;
+            const back = wentBack(file, args.actor, state);
+            const result: ApplyResult = back
+              ? { ok: false, version: before, error: "stale_version", message: "The board was restored. Read the display order again before reordering.", changed: [] }
+              : applyOps(state, args.ops, { actor: args.actor, actorKind: "ai", expectedVersion: args.expectedVersion, pmPrincipal: serverOpts.pmPrincipal });
+            if (result.ok) await snapshot.save(result.changed);
+            if (!back) rememberView(file, args.actor, viewFor(state, true));
+            return { state, result, back, before };
+          }
+          const state = await loadBoardLive(file);
+          if (!state) return null;
+          const before = state.version;
+          const back = wentBack(file, args.actor, state);
+          const view = viewFor(state, true);
+          const unknown = (args.ops as BoardOp[]).find((op) => op.op === "upsert" && typeof op.card?.id === "string" && !view.cards[op.card.id]);
+          if (unknown && unknown.op === "upsert") {
+            const result: ApplyResult = { ok: false, version: state.version, error: "invalid", message: `No card "${unknown.card.id}" to edit. To file a new ticket, leave the id out; the board assigns one`, changed: [] };
+            return { state, result, back, before };
+          }
+          const ops = (args.ops as BoardOp[]).map((op) => {
+            if (op.op === "section" && op.text !== undefined && op.baseV === undefined && !args.basis?.some((b) => b.startsWith(`${op.id}~`))) {
+              const seen = readCardV.get(readKey(file, args.actor, op.id));
+              return seen === undefined ? op : { ...op, baseV: seen };
+            }
+            if (op.op !== "upsert" || !op.card?.id || op.card.baseV !== undefined || args.basis?.some((b) => b.startsWith(`${op.card.id}~`))) return op;
+            const seen = readCardV.get(readKey(file, args.actor, op.card.id));
+            return seen === undefined ? op : { ...op, card: { ...op.card, baseV: seen } };
+          });
+          let withImages: unknown;
+          try { withImages = await ingestProofImages(file, ops); }
+          catch (err) {
+            if (!(err instanceof BoardError)) throw err;
+            return { state, result: { ok: false, version: state.version, error: "invalid", message: err.message, changed: [] } as ApplyResult, back, before };
+          }
+          const result = applyOps(state, withImages, { actor: args.actor, actorKind: "ai", expectedVersion: args.expectedVersion, basis: args.basis, lastReadBasis: [...(seenBasis.get(viewKey(file, args.actor))?.values() ?? [])], session: serverOpts.aiSession, pmPrincipal: serverOpts.pmPrincipal });
+          if (result.ok) await saveBoard(file, state);
+          rememberView(file, args.actor, viewFor(state, true));
+          return { state, result, back, before };
+        });
+        if (!out) return { content: [{ type: "text", text: `No board state at ${file}` }], isError: true };
+        const { state, result, back, before } = out;
+        const view = viewFor(state, true);
+        // A heartbeat gets a one-line reply.
+        if (result.ok && (args.ops as BoardOp[]).every((op) => op.op === "heartbeat")) {
+          const ends = [...new Set((args.ops as Array<{ id: string }>).map((op) => op.id))]
+            .map((id) => { const cl = view.cards[id]?.claim; return cl ? `${id} until ${new Date(claimEndsAt(view, cl)).toISOString().slice(0, 16).replace("T", " ")} UTC` : id; });
+          return { content: [{ type: "text", text: `Still working: your claim on ${ends.join(", ")}.` }] };
+        }
+        // Reply with what was applied and what needs this agent, not the whole digest.
+        const lines: string[] = back ? [WENT_BACK] : [];
+        if (result.ok) {
+          lines.push(result.version === before ? `Nothing changed; board still v${result.version}.` : `Applied ${args.ops.length} op(s); board now v${result.version}.`);
+          const rows = view.activity.filter((a) => a.v > before && a.v <= result.version);
+          const ROW_CAP = 12;
+          const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}...` : s);
+          for (const a of rows.slice(0, ROW_CAP)) lines.push(`  ${a.actor === args.actor ? "" : `${a.actor}: `}${clip(describeActivity(a, view.actors), 200)}`);
+          if (rows.length > ROW_CAP) lines.push(`  and ${rows.length - ROW_CAP} more changes (read with sinceVersion=${before})`);
+          const silent = result.changed.filter((id) => !rows.some((a) => a.id === id));
+          if (silent.length) lines.push(`  also changed: ${silent.join(", ")}`);
+          if (result.notes?.length) lines.push(`Notes: ${capNotes(result.notes)}`);
+          if (result.bases?.length) { lines.push(`Read basis: ${result.bases.join(", ")}`); rememberBasis(file, args.actor, result.bases); }
+        } else {
+          lines.push(`Refused (${result.error}): ${result.message}`, "Nothing was applied.");
+          if (result.error === "stale_version" && args.expectedVersion !== undefined) {
+            const acts = view.activity.filter((a) => a.v > args.expectedVersion!);
+            lines.push(`Changes since v${args.expectedVersion} (${acts.length}${acts.length > 10 ? ", the last 10" : ""}):`, ...acts.slice(-10).map((a) => `  v${a.v} ${a.actor}: ${describeActivity(a, view.actors)}`));
+          }
+        }
+        // A refused write changed nothing; list only what is new for this agent.
+        const keys = { shown: [] as string[], delivered: [] as string[] };
+        const needs = needsYou(state, args.actor, result.ok ? keys : undefined);
+        lines.push(...(result.ok ? needs : needs.filter((l) => l.startsWith("NEW FOR YOU"))));
+        if (result.ok) await markSeen(file, args.actor, keys.shown);
+        lines.push(nextRead(state, args.actor));
+        return { content: [{ type: "text", text: lines.join("\n") }], isError: !result.ok };
+      } catch (err: any) {
+        return { content: [{ type: "text", text: `update_board failed: ${err.message}` }], isError: true };
+      }
+    },
+  );
+
+  // Page read/write path for MCP Apps hosts; same body as POST /board/:id/op.
+  registerAppTool(
+    server,
+    "board_op",
+    {
+      title: "Board Op",
+      description: "App-only - the board page's own read/write channel. Not for the AI: use update_board and get_board_state.",
+      inputSchema: z.object({
+        boardId: z.string(),
+        token: z.string(),
+        actor: z.string().optional(),
+        session: z.string().optional(),
+        key: z.string().optional(),
+        known: z.number().optional(),
+        expectedVersion: z.number().optional(),
+        basis: z.array(z.string()).optional(),
+        ops: z.array(z.any()),
+      }),
+      _meta: { ui: { resourceUri: RESOURCE_URI, visibility: ["app"] } },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+    },
+    async (args): Promise<CallToolResult> => {
+      const reg = getRegisteredBoard(args.boardId);
+      if ((args.ops ?? []).length && !args.actor?.trim()) {
+        return { content: [{ type: "text", text: JSON.stringify({ ok: false, error: "no_actor", message: "Tell the board your name first" }) }], isError: true };
+      }
+      if (!reg || reg.token !== args.token) {
+        return { content: [{ type: "text", text: JSON.stringify({ ok: false, error: "bad_token" }) }], isError: true };
+      }
+      try {
+        const out = await withBoardFile(reg.file, async () => {
+          const state = await loadBoardLive(reg.file);
+          if (!state) return { ok: false, error: "no_state" };
+          const ops = (args.ops ?? []) as BoardOp[];
+          const setupError = firstOwnerGate(state, ops);
+          if (setupError) return { ok: false, ...setupError, ...browserSetup(state, reg.file) };
+          const result = ops.length
+            ? await applyPageOps(state, ops, { actor: args.actor ?? "human", actorKind: "human", token: `page:${args.session ?? ""}`, expectedVersion: args.expectedVersion, basis: args.basis, deviceKey: args.key && args.key.length >= 16 ? args.key.slice(0, 128) : undefined }, reg.file)
+            : { ok: true, version: state.version, changed: [] as string[] };
+          if (result.ok && ops.length) { finishOwnerSetup(state); await saveBoard(reg.file, state); }
+          return {
+            ...result,
+            delta: args.known !== undefined ? { ...boardDelta(state, args.known), ...browserSetup(state, reg.file) } : undefined,
+            state: args.known === undefined ? browserState(state, reg.file) : undefined,
+          };
+        });
+        return { content: [{ type: "text", text: JSON.stringify(out) }], structuredContent: out as Record<string, unknown> };
+      } catch (err: any) {
+        return { content: [{ type: "text", text: JSON.stringify({ ok: false, error: "invalid", message: err.message }) }], isError: true };
+      }
+    },
+  );
+
   _registerChartTool(server, "render_flowchart", {
     title: "Flowchart",
     description: "Render an interactive flowchart or diagram. USE THIS whenever the user wants to visualize a flow or structure: a workflow, data pipeline / ETL, system or software architecture, multi-agent or LLM agent design, decision tree, process map, org chart, or state machine. Nodes are rich cards (6 kinds: agent / tool / decision / data / input / output) with a type chip, name, and up to 3 property rows (e.g. model, tokens, latency); pass `icon` for a custom glyph. Edges support 5 typed kinds (request / response / async / stream / error) with distinct styles. Dagre auto-layout (DAG); draggable, zoomable, pannable, with a node list, minimap, and step-through playback. Status states (queued / running / done / failed / skipped) animate in place: set pollTool + statusPath for live updates, or pass a `steps` sequence of {nodeId: status} snapshots for manual playback. Do NOT hand-author `x`/`y` coordinates to position nodes - omit them and dagre auto-lays out the graph cleanly. Only pass `x`/`y` that were round-tripped back to you from a previous render (a user's saved drag layout), and only as a complete set covering every node; a partial set is ignored to prevent overlaps. This is a full-canvas tool, not a dashboard tile - for multi-chart layouts use render_dashboard.",
@@ -1962,14 +2724,15 @@ export function createServer(): McpServer {
     ? `Available presets: ${[...presets.keys()].join(", ")}. `
     : "No presets configured. ";
 
-  server.tool(
+  server.registerTool(
     "poll_http",
-    `Fetch JSON from an HTTP endpoint. Used by render_live_chart to poll external APIs. ` +
+    {
+      description: `Fetch JSON from an HTTP endpoint. Used by render_live_chart to poll external APIs. ` +
     `${presetList}` +
     `Use "preset" for authenticated APIs (credentials stored server-side in env vars, never exposed). ` +
     `Use "url" only for public APIs that need no authentication. ` +
-    `NEVER pass API keys or tokens in the "headers" argument - configure a preset instead.`,
-    {
+      `NEVER pass API keys or tokens in the "headers" argument - configure a preset instead.`,
+      inputSchema: z.object({
       preset: z.string().optional().describe(
         `Named preset that maps to a pre-configured URL + auth headers. ${presetList}` +
         `Configure via env vars: POLL_PRESET_<NAME>_URL and POLL_PRESET_<NAME>_HEADERS (JSON object).`
@@ -1978,8 +2741,9 @@ export function createServer(): McpServer {
       headers: z.record(z.string(), z.string()).optional().describe("Extra HTTP headers (public APIs only - NEVER put API keys here)"),
       method: z.enum(["GET", "POST"]).optional().describe("HTTP method. Default: GET"),
       body: z.string().optional().describe("Request body for POST requests"),
+      }),
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
     },
-    { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
     async (args) => {
       try {
         let fetchUrl: string;

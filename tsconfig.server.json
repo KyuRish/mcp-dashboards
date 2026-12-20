@@ -15,6 +15,6 @@
     "declarationMap": true,
     "sourceMap": true
   },
-  "include": ["server.ts", "index.ts"],
+  "include": ["server.ts", "index.ts", "board-store.ts"],
   "exclude": ["node_modules", "dist", "src"]
 }

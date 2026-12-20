@@ -1,0 +1,172 @@
+// Screen checker agents: named by a person, they open unseen screens and send before and after pictures.
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { applyOps, createBoard, summarizeBoard, needsYou, unseenFor, waitingFor, unseenChecks, ingestProofImages, pruneProofImages, saveBoard, mediaDir } from "../dist/board-store.js";
+
+let fails = 0;
+const ok = (m) => console.log("ok  ", m);
+const fail = (m) => { fails++; console.error("FAIL", m); };
+const check = (cond, m, extra) => (cond ? ok(m) : fail(`${m} ${extra !== undefined ? JSON.stringify(extra).slice(0, 600) : ""}`));
+const HOUR = 3_600_000;
+const sec = { problem: "p", solution: "s", alternatives: "a", value: "v" };
+const A = (actor, session) => ({ actor, actorKind: "ai", ...(session ? { session } : {}) });
+const riya = { actor: "riya", actorKind: "human", deviceKey: "k-riya-0123456789abcdef" };
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "board-screen-check-test-"));
+const boardFile = path.join(tmp, "b", "board-state.json");
+fs.mkdirSync(path.dirname(boardFile), { recursive: true });
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+let shotNo = 0;
+const shot = (ageMs = 0) => {
+  const p = path.join(tmp, `shot-${++shotNo}.png`);
+  fs.writeFileSync(p, Buffer.concat([PNG, Buffer.from(`picture ${shotNo}`)]));
+  if (ageMs) { const t = new Date(Date.now() - ageMs); fs.utimesSync(p, t, t); }
+  return p;
+};
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+const ingest = async (op) => (await ingestProofImages(boardFile, [op]))[0];
+const refused = (r, re) => !r.ok && re.test(r.message ?? "");
+const CHECKS = [{ text: "The answer plate says it in plain words", picture: true }, "The export opens in Excel"];
+const fresh = (id) => {
+  const s = createBoard({ boardId: id, title: id, policy: { aiAutoPick: true } });
+  applyOps(s, [{ op: "upsert", card: { id: "T-1", title: "Plate", sections: sec, checks: CHECKS } }, { op: "upsert", card: { id: "T-2", title: "Other", sections: sec, checks: [{ text: "The legend shows", picture: true }] } }], riya);
+  applyOps(s, [{ op: "set_policy", policy: { screenCheckers: ["eye"] } }], riya);
+  return s;
+};
+
+let s = createBoard({ boardId: "sc0", title: "sc0", policy: { screenCheckers: ["eye"] } });
+check(s.policy.screenCheckers.length === 0, "a board's creator cannot seed screen checkers", s.policy.screenCheckers);
+let r = applyOps(s, [{ op: "set_policy", policy: { screenCheckers: ["eye"] } }], A("impl"));
+check(!r.ok && s.policy.screenCheckers.length === 0, "an agent cannot name one", r.message);
+s = fresh("sc1");
+check(s.policy.screenCheckers.join() === "eye", "a person names eye as the screen checker", s.policy.screenCheckers);
+
+r = applyOps(s, [{ op: "claim", id: "T-1" }], A("impl", "chat-1"));
+check(r.ok && (r.notes ?? []).some((n) => /T-1: K1 is about the screen\. Before you change anything, take a picture of it if you can \(op evidence \{id, check, before\}\)/.test(n)), "the claim reply asks for a picture from before the work", r.notes);
+const beforeOp = await ingest({ op: "evidence", id: "T-1", check: "K1", before: [shot(5 * HOUR)] });
+check(/^[a-f0-9]{24}\.png$/.test(beforeOp.before[0].file) && typeof beforeOp.before[0].taken === "string" && fs.existsSync(path.join(mediaDir(boardFile), beforeOp.before[0].file)), "a before picture is copied in, with when it was saved", beforeOp.before);
+r = applyOps(s, [beforeOp], A("impl", "chat-1"));
+let k1 = s.cards["T-1"].checks[0];
+check(r.ok && k1.before?.[0].file === beforeOp.before[0].file && !k1.before[0].taken && !k1.evidence && s.activity.at(-1).op === "before_picture", "the before picture is stored alone (no proof yet), without the saved time", k1);
+const v1 = s.version;
+r = applyOps(s, [beforeOp], A("impl", "chat-1"));
+check(r.ok && s.version === v1, "the same before picture again changes nothing");
+const sameAsBefore = await ingest({ op: "evidence", id: "T-1", check: "K1", text: "the plate reads 'Answer: yes' on the home page", images: [path.join(tmp, "shot-1.png")] });
+r = applyOps(s, [sameAsBefore], A("impl", "chat-1"));
+check(refused(r, /before and after pictures of K1 are the same file/), "a proof whose picture is the before picture is refused", r.message);
+
+r = applyOps(s, [{ op: "evidence", id: "T-1", check: "K1", text: "label.tsx line 12 now renders 'Answer: yes' in the plate" }, { op: "evidence", id: "T-1", check: "K2", text: "export_test.py::test_opens_in_excel passed" }], A("impl", "chat-1"));
+check(r.ok && unseenChecks(s.cards["T-1"]).map((k) => k.id).join() === "K1", "a screen check proven in words is unseen", r.message);
+r = applyOps(s, [{ op: "recap", id: "T-1", result: "solved", lookedFor: "A plate in plain words.", found: "The plate now says the answer plainly.", next: "Nothing." }, { op: "move", id: "T-1", column: "review" }], A("impl", "chat-1"));
+check(r.ok && s.cards["T-1"].column === "review" && (r.notes ?? []).some((n) => /T-1: eye \(the board's screen checker\) opens the screen for K1 and takes its own picture/.test(n)), "the hand-in reply says eye looks at K1", r.notes);
+const digest = summarizeBoard(s, undefined, true, "eye");
+check(/SCREENS TO CHECK FOR YOU, a person made you this board's screen checker/.test(digest) && /T-1 K1 "The answer plate says it in plain words": proven in words only/.test(digest), "eye's digest lists the screen to check", digest.slice(0, 700));
+check(!/SCREENS TO CHECK/.test(summarizeBoard(s, undefined, true, "impl")), "the agent that did the work is not given its own screen");
+check(needsYou(s, "eye").some((l) => /SCREENS TO CHECK FOR YOU as the board's screen checker: T-1 K1/.test(l)), "needsYou tells eye too", needsYou(s, "eye"));
+const lookKey = waitingFor(s, "eye").find((k) => k.startsWith("look:T-1:K1:"));
+check(!!lookKey && unseenFor(s, "eye").includes(lookKey), "the screen waits on eye, and wakes it", { w: waitingFor(s, "eye"), u: unseenFor(s, "eye") });
+r = applyOps(s, [{ op: "review", id: "T-1", verdict: "pass", confidence: "high", effort: "glance", summary: "It does what was asked.", note: "read the proofs" }], A("rev"));
+check(refused(r, /A person has to read T-1: nothing shows K1/), "no glance while the screen is unseen", r.message);
+
+await pause(30);
+const look = async (result, text, images, by = A("eye")) => applyOps(s, [await ingest({ op: "evidence", id: "T-1", check: "K1", look: result, text, ...(images ? { images } : {}) })], by);
+r = await look("matches", "opened the home page at laptop width", [shot()], riya);
+check(refused(r, /Only a screen checker agent sends look/), "a person does not send look (they read the ticket)", r.message);
+r = await look("matches", "opened the home page", [shot()], A("rev"));
+check(refused(r, /Only a screen checker agent sends look/), "an agent nobody named cannot look", r.message);
+s.policy.screenCheckers = ["eye", "impl"];
+r = await look("matches", "opened the home page", [shot()], A("impl"));
+check(refused(r, /impl worked on T-1: a screen checker looks at work it did not do/), "the agent that did the work cannot look at it", r.message);
+s.policy.screenCheckers = ["eye"];
+r = await look("matches", "opened the home page", [shot()], A("eye", "chat-1"));
+check(refused(r, /This chat did the work on T-1: a screen checker runs in its own chat/), "nor can a checker writing from the chat that did the work", r.message);
+r = await look("matches", "opened the home page", undefined);
+check(refused(r, /A look carries the picture you took of the screen/), "matches without a picture is refused", r.message);
+r = await look("matches", "", [shot()]);
+check(refused(r, /Say in text what you opened/), "a look without words is refused", r.message);
+r = await look("matches", "opened the home page", [shot(2 * HOUR)]);
+check(refused(r, /saved before T-1 was handed in: open the screen now and take a new one/), "a picture saved before the hand-in is refused", r.message);
+fs.utimesSync(path.join(tmp, "shot-1.png"), new Date(), new Date());
+r = await look("matches", "opened the home page", [path.join(tmp, "shot-1.png")]);
+check(refused(r, /already on T-1 K1/), "the check's own before picture is refused, even saved again", r.message);
+const t2pic = await ingest({ op: "evidence", id: "T-2", check: "K1", text: "the legend renders under the chart (screenshot)", images: [shot()] });
+applyOps(s, [{ op: "claim", id: "T-2" }, t2pic], A("impl2"));
+r = applyOps(s, [{ op: "evidence", id: "T-1", check: "K1", look: "matches", text: "opened the home page", images: t2pic.images.map((i) => ({ ...i, taken: new Date().toISOString() })) }], A("eye"));
+check(refused(r, /already on T-2 K1: take your own picture/), "a picture already on another ticket is refused", r.message);
+r = applyOps(s, [{ op: "evidence", id: "T-2", check: "K1", look: "matches", text: "opened it", images: t2pic.images }], A("eye"));
+check(refused(r, /T-2 is not in Review/), "a look waits until the work is handed in", r.message);
+r = await look("maybe", "opened the home page", [shot()]);
+check(!r.ok, "an unknown look result is refused", r.message);
+
+r = await look("could_not", "the home page needs a login this agent does not have");
+k1 = s.cards["T-1"].checks[0];
+check(r.ok && k1.look?.result === "could_not" && k1.look.by === "eye" && !k1.look.images && unseenChecks(s.cards["T-1"]).length === 1, "could_not is recorded without a picture, and the screen is still unseen", k1.look);
+check(!waitingFor(s, "eye").some((k) => k.startsWith("look:")), "a screen eye already looked at is not listed again", waitingFor(s, "eye"));
+
+const goodShot = shot();
+r = await look("matches", "opened the home page at 1280 px: the plate reads 'Answer: yes'", [goodShot]);
+k1 = s.cards["T-1"].checks[0];
+check(r.ok && k1.look?.result === "matches" && k1.look.images?.length === 1 && !k1.look.images[0].taken && s.activity.at(-1).op === "look", "a matching look with eye's own new picture is recorded", k1.look);
+check(unseenChecks(s.cards["T-1"]).length === 0 && !summarizeBoard(s, undefined, true, "eye").includes("SCREENS TO CHECK"), "the screen is seen now, and eye has nothing left");
+r = applyOps(s, [{ op: "review", id: "T-1", verdict: "pass", confidence: "high", effort: "glance", summary: "It does what was asked.", note: "re-ran export_test.py; eye saw the plate" }], A("rev"));
+check(r.ok && s.cards["T-1"].aiReview?.effort === "glance", "a glance is allowed once a screen checker saw it match", r.message);
+
+s = fresh("sc2");
+applyOps(s, [{ op: "claim", id: "T-1" }, { op: "evidence", id: "T-1", check: "K1", unproven: "No screenshot tool in this session" }, { op: "evidence", id: "T-1", check: "K2", text: "export_test.py::test_opens_in_excel passed" }, { op: "recap", id: "T-1", result: "partial", lookedFor: "A plate in plain words.", found: "The plate text changed; not seen.", next: "Someone looks at the plate." }, { op: "move", id: "T-1", column: "review" }], A("impl"));
+await pause(30);
+r = await look("differs", "the plate still reads 'Result: true'", [shot()]);
+const card = s.cards["T-1"];
+check(r.ok && card.column !== "review" && card.aiReview?.status === "changes" && /The screen does not show what was asked/.test(card.aiReview.summary) && !card.handedIn && (r.notes ?? []).some((n) => /T-1: sent back to its owner, the screen does not match K1/.test(n)), "a screen that does not match sends the work back", { col: card.column, ai: card.aiReview, notes: r.notes });
+const reproof = await ingest({ op: "evidence", id: "T-1", check: "K1", text: "the plate reads 'Answer: yes' at laptop width", images: [shot()] });
+r = applyOps(s, [{ op: "claim", id: "T-1" }, reproof], A("impl"));
+check(r.ok && !s.cards["T-1"].checks[0].look && s.cards["T-1"].checks[0].evidence.images?.length === 1, "a new proof clears the old look", s.cards["T-1"].checks[0]);
+
+s = fresh("sc3");
+applyOps(s, [{ op: "claim", id: "T-1" }, await ingest({ op: "evidence", id: "T-1", check: "K1", before: [shot(HOUR)] }), { op: "evidence", id: "T-1", check: "K1", text: "label.tsx renders the plain plate" }, { op: "evidence", id: "T-1", check: "K2", text: "export_test.py passed" }, { op: "recap", id: "T-1", result: "solved", lookedFor: "A plate in plain words.", found: "The plate is plain now.", next: "Nothing." }, { op: "move", id: "T-1", column: "review" }], A("impl"));
+await pause(30);
+r = await look("matches", "opened the home page: the plate reads 'Answer: yes'", [shot()]);
+check(r.ok, "eye looks at the third board", r.message);
+applyOps(s, [{ op: "review", id: "T-1", verdict: "pass", confidence: "high", effort: "read", summary: "It does what was asked.", note: "ok" }], A("rev"));
+applyOps(s, [{ op: "move", id: "T-1", column: "done" }], riya);
+const k = s.cards["T-1"].checks[0];
+const files = [k.before[0].file, k.look.images[0].file];
+check(files.every((f) => fs.existsSync(path.join(mediaDir(boardFile), f))), "both pictures are in the media folder", files);
+await pruneProofImages(s, boardFile, Date.parse(s.cards["T-1"].movedAt) + 73 * HOUR);
+check(!!k.before[0].removed && !!k.look.images[0].removed && files.every((f) => !fs.existsSync(path.join(mediaDir(boardFile), f))), "after 3 days the before and look pictures are removed too", k);
+
+s = fresh("sc4");
+applyOps(s, [{ op: "claim", id: "T-1" }, { op: "evidence", id: "T-1", check: "K1", text: "label.tsx renders the plain plate" }, { op: "evidence", id: "T-1", check: "K2", text: "export_test.py passed" }, { op: "recap", id: "T-1", result: "solved", lookedFor: "A plate in plain words.", found: "The plate is plain now.", next: "Nothing." }, { op: "move", id: "T-1", column: "review" }], A("impl"));
+const watchFile = path.join(tmp, "w", "board-state.json");
+fs.mkdirSync(path.dirname(watchFile), { recursive: true });
+await saveBoard(watchFile, s);
+const emptyFile = path.join(tmp, "e", "board-state.json");
+fs.mkdirSync(path.dirname(emptyFile), { recursive: true });
+await saveBoard(emptyFile, createBoard({ boardId: "sc5", title: "sc5" }));
+const okScript = path.join(tmp, "wake-ok.mjs"), failScript = path.join(tmp, "wake-fail.mjs"), woke = path.join(tmp, "woke.txt");
+fs.writeFileSync(okScript, `import fs from "node:fs"; let d = ""; process.stdin.on("data", (c) => (d += c)); process.stdin.on("end", () => fs.appendFileSync(process.argv[2], d));`);
+fs.writeFileSync(failScript, `process.exit(3);`);
+const once = (file, actor, extra) => new Promise((resolve) => {
+  const p = spawn(process.execPath, [path.join(root, "dist", "index.js"), "board-watch", "--state", file, "--actor", actor, ...extra], { stdio: ["ignore", "pipe", "pipe"] });
+  let err = "";
+  p.stderr.on("data", (d) => (err += d));
+  p.on("exit", (code) => resolve({ code, err }));
+});
+const wake = (script) => ["--once", "--run", `"${process.execPath}" "${script}" "${woke}"`];
+let w = await once(watchFile, "eye", wake(failScript));
+check(w.code === 1 && /the wake command exited with 3/.test(w.err) && !fs.existsSync(woke), "a failed wake exits 1 and says so", w);
+w = await once(watchFile, "eye", wake(okScript));
+const said = fs.existsSync(woke) ? fs.readFileSync(woke, "utf-8") : "";
+check(w.code === 0 && /^Check the updates in the project board: call get_board_state with stateFile ".+" and actor "eye"\.\n$/.test(said), "--once wakes the checker with the fixed sentence while a screen waits", { w, said });
+w = await once(watchFile, "eye", wake(okScript));
+check(w.code === 0 && fs.readFileSync(woke, "utf-8").split("\n").filter(Boolean).length === 2, "the next day's sweep wakes it again while the screen still waits", fs.readFileSync(woke, "utf-8"));
+w = await once(emptyFile, "eye", wake(okScript));
+check(w.code === 0 && fs.readFileSync(woke, "utf-8").split("\n").filter(Boolean).length === 2, "nothing waiting: no wake, exit 0", w);
+w = await once(watchFile, "eye", ["--once"]);
+check(w.code === 1 && /usage: mcp-dashboards board-watch/.test(w.err), "--once without --run is refused with the usage line", w);
+
+fs.rmSync(tmp, { recursive: true, force: true });
+console.log(fails ? `\n${fails} FAILED` : "\nALL PASS");
+process.exitCode = fails ? 1 : 0;

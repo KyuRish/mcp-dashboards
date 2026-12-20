@@ -21,6 +21,11 @@ The bundled UI artifact (`dist/mcp-app.html`) embeds the following open-source l
 | [topojson-client](https://www.npmjs.com/package/topojson-client) | 3.1.0 | ISC |
 | [world-atlas](https://www.npmjs.com/package/world-atlas) | 2.0.2 | ISC |
 | [@dagrejs/dagre](https://www.npmjs.com/package/@dagrejs/dagre) | 3.0.0 | MIT |
+| `@modelcontextprotocol/ext-apps` | 2.0.4 | See upstream license below |
+| `@modelcontextprotocol/client` | 2.4.0 | See upstream license below |
+| `@modelcontextprotocol/core` | 2.4.0 | See upstream license below |
+
+The three Model Context Protocol packages ship the same [upstream license text](MCP-THIRD-PARTY-LICENSE.txt), including Apache-2.0 and the MIT terms retained for earlier contributions.
 
 ---
 

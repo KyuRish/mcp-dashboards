@@ -6,16 +6,18 @@
  * Or: node dist/index.js [--stdio]
  */
 
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { Request, Response } from "express";
+import { createMcpHandler } from "@modelcontextprotocol/server";
+import { serveStdio } from "@modelcontextprotocol/server/stdio";
+import { randomBytes, randomUUID } from "node:crypto";
 import { createServer } from "./server.js";
+import { startBoardServerIfUsed } from "./preview-server.js";
 
-async function startStreamableHTTPServer(
-  factory: () => McpServer
-): Promise<void> {
+async function startStreamableHTTPServer(): Promise<void> {
   const port = parseInt(process.env.PORT ?? "3001", 10);
+  const bindHost = process.env.MCP_HTTP_BIND_HOST || "127.0.0.1";
+  const { hostHeaderValidation, toNodeHandler } = await import("@modelcontextprotocol/node");
+  const handler = createMcpHandler(() => createServer());
+  const handleMcp = toNodeHandler(handler, { onerror: (error) => console.error("MCP error:", error) });
 
   const express = await import("express");
   const cors = await import("cors");
@@ -37,80 +39,66 @@ async function startStreamableHTTPServer(
     .filter(Boolean);
   const allowedOrigins = envOrigins.length > 0 ? envOrigins : defaultOrigins;
 
-  if (envOrigins.includes("*")) {
-    console.warn(
-      "[mcp-dashboards] WARNING: MCP_CORS_ALLOWED_ORIGINS contains '*' - allowing any origin. This is a serious security risk; only use for trusted environments.",
-    );
-  }
+  if (envOrigins.includes("*")) throw new Error("MCP_CORS_ALLOWED_ORIGINS requires explicit origins, not '*'");
+  const allowedHosts = (process.env.MCP_HTTP_ALLOWED_HOSTS ?? "").split(",").map((host) => host.trim()).filter(Boolean);
+  const validateHost = hostHeaderValidation(["localhost", "127.0.0.1", "[::1]", ...allowedHosts]);
 
-  app.use(cors.default({
-    origin: (origin, cb) => {
-      // Same-origin requests / curl / non-browser callers have no Origin header
-      if (!origin) return cb(null, true);
-      if (allowedOrigins.includes("*") || allowedOrigins.includes(origin)) {
-        return cb(null, true);
-      }
-      cb(null, false);
-    },
+  app.use("/mcp", (req, res, next) => {
+    if (!validateHost(req, res)) return;
+    const origin = req.get("Origin");
+    if (origin !== undefined && !allowedOrigins.includes(origin)) {
+      res.sendStatus(403);
+      return;
+    }
+    next();
+  });
+  app.use("/mcp", cors.default({
+    origin: true,
     credentials: false,
     methods: ["GET", "POST", "OPTIONS"],
   }));
-  app.use(express.default.json());
+  app.all("/mcp", express.default.json(), (req, res) => handleMcp(req, res, req.body));
 
-  app.all("/mcp", async (req: Request, res: Response) => {
-    const server = factory();
-    const transport = new StreamableHTTPServerTransport({
-      sessionIdGenerator: undefined,
-    });
-
-    res.on("close", () => {
-      transport.close().catch(() => {});
-      server.close().catch(() => {});
-    });
-
-    try {
-      await server.connect(transport);
-      await transport.handleRequest(req, res, req.body);
-    } catch (error) {
-      console.error("MCP error:", error);
-      if (!res.headersSent) {
-        res.status(500).json({
-          jsonrpc: "2.0",
-          error: { code: -32603, message: "Internal server error" },
-          id: null,
-        });
-      }
-    }
-  });
-
-  // Default-bind to 127.0.0.1 so LAN attackers can't reach port 3001 directly
-  // and bypass the CORS allowlist (cors only triggers when an Origin header is
-  // sent; a raw curl from another machine has no Origin and would otherwise
-  // be waved through). Override with MCP_HTTP_BIND_HOST=0.0.0.0 (or any
-  // interface) for trusted deployment scenarios.
-  const bindHost = process.env.MCP_HTTP_BIND_HOST || "127.0.0.1";
   const httpServer = app.listen(port, bindHost, () => {
-    console.log(`MCP Dashboards server listening on http://${bindHost}:${port}/mcp`);
+    const address = httpServer.address();
+    console.log(`MCP Dashboards server listening on http://${bindHost}:${typeof address === "object" ? address?.port : port}/mcp`);
   });
 
+  let closing = false;
   const shutdown = () => {
-    console.log("\nShutting down...");
-    httpServer.close(() => process.exit(0));
+    if (closing) return;
+    closing = true;
+    httpServer.close();
+    void handler.close().finally(() => httpServer.closeAllConnections());
   };
 
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);
 }
 
-async function startStdioServer(factory: () => McpServer): Promise<void> {
-  await factory().connect(new StdioServerTransport());
+function startStdioServer(): void {
+  const aiSession = randomUUID();
+  const pmPrincipal = randomBytes(32).toString("hex");
+  serveStdio(() => createServer({ aiSession, pmPrincipal }), { onerror: (error) => console.error("MCP error:", error) });
+  process.stdin.on("end", () => process.exit(0));
+  void startBoardServerIfUsed();
 }
 
 async function main() {
+  if (process.argv[2] === "board-recover") {
+    const { runBoardRecover } = await import("./board-recover.js");
+    process.exitCode = await runBoardRecover(process.argv.slice(3));
+    return;
+  }
+  if (process.argv[2] === "board-watch") {
+    const { runBoardWatch } = await import("./board-watch.js");
+    process.exitCode = await runBoardWatch(process.argv.slice(3));
+    return;
+  }
   if (process.argv.includes("--stdio")) {
-    await startStdioServer(createServer);
+    startStdioServer();
   } else {
-    await startStreamableHTTPServer(createServer);
+    await startStreamableHTTPServer();
   }
 }
 

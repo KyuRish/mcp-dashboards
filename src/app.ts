@@ -1,5 +1,6 @@
 import { App } from "@modelcontextprotocol/ext-apps";
 import { setAppInstance, storeLastToolCall, getLastToolCall, getAppInstance, getChartEntry, getTypeToToolMap, escapeHtml, setRefreshHandler } from "./charts/shared.js";
+import { setOfflineMode } from "./themes.js";
 import "./styles.css";
 
 // Side-effect imports: each chart file self-registers via registerChart()
@@ -32,6 +33,7 @@ import "./charts/heatmap.js";
 import "./charts/timeline.js";
 import "./charts/flowchart.js";
 import "./charts/flowchart-preview.js";
+import "./charts/board.js";
 import "./charts/geo.js";
 import "./charts/theme-catalog.js";
 import "./charts/effects-catalog.js";
@@ -50,7 +52,7 @@ root.innerHTML = `
 // autoResize disabled - we manually report size after each render to avoid
 // the fit-content measurement bug with CSS Grid + absolute canvases.
 const app = new App(
-  { name: "MCP Dashboards", version: "2.4.0" },
+  { name: "MCP Dashboards", version: "2.5.0" },
   {},
   { autoResize: false },
 );
@@ -61,6 +63,7 @@ setAppInstance(app);
 // Measure actual content height and report to host.
 // Runs multiple times to catch Chart.js async layout settling.
 function reportSize(): void {
+  if ((window as any).__CHART_DATA__) return;
   const send = () => {
     const rect = root.getBoundingClientRect();
     app.sendSizeChanged({
@@ -83,6 +86,7 @@ function renderFromData(data: any): void {
   }
 
   try {
+    setOfflineMode(data.offline === true);
     const entry = getChartEntry(data.type);
     if (entry) {
       entry.render(root, data);
@@ -105,6 +109,12 @@ app.ontoolinput = (params) => {
   _pendingArgs = (params as any).arguments ?? null;
 };
 
+// A board's write token arrives in _meta (this page only, not the model); the rest comes from structuredContent.
+function withPageSecrets(data: any, result: any): any {
+  const token = result?._meta?.["mcp-dashboards/board"]?.token;
+  return data?.type === "board" && token && !data.token ? { ...data, token } : data;
+}
+
 app.ontoolresult = (result) => {
   // Try structuredContent first, fall back to parsing JSON from content
   let data = (result as any).structuredContent;
@@ -119,6 +129,7 @@ app.ontoolresult = (result) => {
       } catch { /* not JSON, skip */ }
     }
   }
+  data = withPageSecrets(data, result);
 
   // Store for refresh: resolve tool name from content type + pending args
   if (data?.type && _pendingArgs) {
@@ -159,7 +170,7 @@ setRefreshHandler(async () => {
       }
     }
 
-    renderFromData(data);
+    renderFromData(withPageSecrets(data, result));
   } catch (e) {
     console.warn("Refresh failed:", e);
   }

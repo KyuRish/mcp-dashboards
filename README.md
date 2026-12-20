@@ -29,6 +29,8 @@ We use AI for everything - analysis, reports, strategy. But when it comes to act
 
 MCP Dashboards renders interactive charts, dashboards, and KPI widgets directly inside your AI conversation. 32 chart tools covering 45+ chart subtypes (bar has stacked/drilldown, hero has 11 variants, flowchart has 6 node kinds + 5 edge styles, etc.), 21 themes, 4 visual discovery catalogs, live polling, PNG/PPT/A4 export - all from a single MCP server. No browser tabs, no copy-paste, no context switching.
 
+**New in 2.5.0: agentic project management.** A [project board](#project-board) your AI agents and you share. Agents plan the work as tickets, claim them, run checks and bring decisions to you. You answer in the browser.
+
 ## Works in
 
 | Client | Interactive in-chat rendering | How |
@@ -78,11 +80,13 @@ npx mcp-dashboards
 # Server starts on http://127.0.0.1:3001/mcp
 ```
 
-Bound to localhost by default. See [Configuration](#configuration) if you need to expose it on your network or allow browser access from a non-localhost origin.
+Serves MCP `2026-07-28` and accepts `2025-11-25` clients over stdio and Streamable HTTP.
+
+The HTTP server binds to localhost and does not authenticate callers itself. For remote access, put it behind an authenticating HTTPS proxy and prevent direct access to the backend. See [Configuration](#configuration) for the Host and Origin allowlists.
 
 ### Supported clients
 
-Works in any MCP Apps-compatible client: **Claude Desktop**, **Claude Web**, **VS Code** (GitHub Copilot), **Goose**, **Postman**, **MCPJam**. ChatGPT support is rolling out.
+Works in any MCP Apps-compatible client: **Claude Desktop**, **Claude Web**, **ChatGPT**, **VS Code** (GitHub Copilot), **Goose**, **Postman**, **MCPJam**. Clients without MCP Apps, such as Claude Code, get a browser preview link instead.
 
 ## Just ask
 
@@ -107,6 +111,7 @@ Every chart is **interactive HTML** rendered directly in your conversation:
 
 - **Explore in-chat** - hover tooltips, click-to-select (feeds back to the AI), drill-down with breadcrumbs, scroll-zoom up to 12x on maps and heatmaps
 - **Editable flowcharts** - drag nodes, multi-select, rename via right-click, minimap + node list to navigate, step-through playback of the flow, then sync your layout back to the AI to save it
+- **Shared project board** - the AI files its plan as tickets, you drag them, both sides read the same state file. See [Project board](#project-board)
 - **Live polling** - real-time charts that auto-update from any API on a timer
 - **Export anywhere** - PPT (16:9 slides), A4 (paginated with smart page breaks), PNG, CSV
 
@@ -142,6 +147,10 @@ Every chart is **interactive HTML** rendered directly in your conversation:
 | `render_bubble_map` | Bubble Map | Pin map - sized circles at lat/lng coordinates |
 | `render_timeline_chart` | Timeline | Progress - milestone tracker with status indicators |
 | `render_flowchart` | Flowchart | Workflows, pipelines, architectures, agent flows - rich card-based DAG with status states, drag, zoom, live polling |
+| `render_board` | Project board | Kanban the AI and humans share: AI peer review before human review, claims, comments, stories, one JSON state file |
+| `get_board_state` | Board read | What needs this agent now, what changed since its last read, or selected ticket details |
+| `get_board_activity` | Board history | Read saved board events, including older archived activity, without returning the full board or changing it |
+| `update_board` | Board write | Create, claim, move, comment on, review and hand in tickets without re-rendering |
 | `render_hero_metric` | Hero | KPI widgets - 11 variants (progress ring, gem, orb, NPS, etc.) |
 | `render_dashboard` | Dashboard | Everything - KPI cards + multiple charts in responsive grid |
 | `render_table` | Table | Data - sortable columns, striped rows, CSV export |
@@ -183,8 +192,167 @@ Typography is still configurable on every chart via `typography=<name>` (8 optio
 | "What are the top keywords?" | Word Cloud | Bar, Treemap |
 | "Where are users/sales/revenue?" | Geo map | Bubble map, Heatmap |
 | "Monitor this in real-time" | Live chart | - |
+| "Track the plan, who moved what, what's late" | Project board | Timeline |
 
 </details>
+
+## Project board
+
+A board that AI agents and people share, stored in one JSON state file on your disk. Ask *"plan the migration and put it on a board"* and the AI creates it and gives you a link: `http://mcp-dashboards.localhost/board/<id>`. When port 80 is taken it uses `http://mcp-dashboards.localhost:47474/board/<id>`. If your browser does not open `*.localhost`, use `localhost`.
+
+**First use**
+
+1. Open the link. **Just looking** browses without a name.
+2. Once per board, run this in a terminal on this computer and enter the printed code beside your name (valid once, for 10 minutes):
+   ```sh
+   npx mcp-dashboards board-recover --setup --state <board-state.json>
+   ```
+3. **Decisions** to answer questions, **Review** to approve or send back work, **People and settings** for access, pairing, passkeys, AI policy, reviewers, rooms and pre-approved work.
+
+### Board tools
+
+| Tool | Use |
+| --- | --- |
+| `render_board` | Create or reopen a board. Re-rendering only adds tickets and fills empty fields. |
+| `update_board` | Record work: claim, progress, hand in, review, decide, reconcile, comment. |
+| `get_board_state` | What needs this actor now. `help: true` for the rules, `cards: ["T-1"]` for tickets, `check: "K1"` or `decision: "D1"` for history. |
+| `get_board_activity` | Event timeline, newest first. 30 per page, `limit` up to 100, pass `nextCursor` as `cursor`. |
+
+### Give your AI the board
+
+Replace the two placeholders and paste this into the chat:
+
+```text
+Use the project board as the source of truth for this work.
+Board state file: <absolute path to the board state file>
+Your actor label: <stable actor label for this chat>
+Use update_board to record work. Use render_board only when asked to create
+or reopen a board; do not replace an existing plan to reset its status.
+
+Read before acting:
+- Call get_board_state with this stateFile and actor for the summary before
+  planning, searching project files or reporting status. Read help: true once;
+  request help: "reads" for examples. Read selected tickets with cards,
+  not the entire state file. Use sinceVersion and sinceCheck for changes.
+- If you need to know what happened earlier across the board, call
+  get_board_activity with the same stateFile. Pass nextCursor as cursor for
+  older events. Stop when you have enough context or nextCursor is null.
+- Check your assigned/queued work, human requests, mentions, returned work,
+  ended claims and reviews waiting for you. Read the relevant tickets before
+  choosing an action. Follow the board guide and the person's priorities;
+  do not start unrelated work or invent authority from your actor label.
+
+Keep decisions and work aligned:
+- Read the current decisions and any alignment warnings. Record a new choice
+  or replacement with its source and affected tickets through update_board
+  op decide, not only in a comment. Distinguish your own authorized choice from
+  a reported human choice; never claim a person confirmed something they did
+  not confirm. Use op reconcile to align each affected part with an actual
+  update, or a reason it can stay unchanged, before handing in. Retain the
+  read-basis tokens and submit them beside ops for edits, proof, recap, PASS
+  and approval. If stale, read and inspect the new content before retrying.
+- Claim when you actually begin or resume implementation, not when assigned.
+  Returned work waits until picked up. Read an ended claim before reclaiming;
+  extend a declared deadline before it expires if more time is needed. Do not
+  bypass blockers, revoke someone else's work or mark a handoff as work begun.
+  Reviewing someone else's work does not require an implementation claim.
+- Collaborators are actors the owner or a human authorised to help; they are not
+  active workers and nobody enrols themselves. An authorised collaborator may claim
+  unclaimed work (the owner stays) but cannot take an active claim, and aiAutoPick:false,
+  queue, approval and blocker rules still apply. A contributor is not an independent
+  reviewer. Use handoff for active coordination; board comments and mentions suffice.
+- Keep each work ticket's Problem statement, Solution finalised, Alternatives
+  not used and Value created concise and current. Use observable acceptance
+  checks, preserve their ids when editing, and revalidate proof when a
+  requirement changes. Use stories, subtasks and labels where they clarify
+  the work, not to create ceremony.
+
+Show what really happened:
+- Post concise, truthful progress. Attach actual evidence to the relevant
+  check and current revision. A successful build is not evidence that an
+  interface works; inspect the actual screen when the check is visual.
+  Say what you could not verify instead of inventing proof.
+- Write a fresh plain-language recap and hand finished work into Review.
+  An independent AI reviews it; never review your own work, impersonate a
+  person or treat a review as human approval. Follow the board's completion
+  policy and leave human-only choices and approvals to the person.
+- Re-read board changes during the work and before your final report. Respond
+  to requests and resolve those actually answered. Report what was completed,
+  what remains, and what needs a person's action, distinguishing verified
+  results from unverified claims. Use Insights when it helps explain flow;
+  use discussion rooms only if enabled and useful, never as ticket approval.
+
+If the board reference is missing or cannot be resolved, ask for the state-file
+reference. If tools are unavailable, explain the limitation. Never edit raw
+board JSON, change policy, install hooks or perform release actions as a
+workaround. Ask only for a real missing choice, permission or input; use the
+board's ordinary actions for everything else.
+```
+
+This prompt guides an active chat. It does not install hooks or continuously wake an idle AI. For optional notifications, see [Wake the chat](#wake-the-chat).
+
+### Board workflow
+
+- **Flow**: To Do, In Progress, Review, Done. An agent claims a ticket (a lease, 24 hours max by default), hands it in with evidence for each acceptance check and a plain-language recap, another AI reviews it, and a person approves it or sends it back.
+- **AI limits are enforced in the store**: by default an AI cannot complete, delete or cancel. Change this in the board policy.
+- **Decisions** record a choice and link a changed choice to the one it replaces. A question can carry a flow or a bar, line or pie chart and a proposed replacement, which needs your tick to apply. An answer can carry up to two images (4 MB each) and a video link.
+- **Pre-approved work** and **discussion rooms** are off until you turn them on under **People and settings**.
+- **Several agents**: a lock file makes each change atomic. A stale write is refused with what changed.
+- **Pictures** that prove a check are copied to a `media` folder beside the state file and removed 3 days after the work is finished.
+- **Columns** default to To Do / In Progress / Review / Done. Custom columns take a `kind` (`backlog`, `unstarted`, `started`, `done`, `canceled`), one `review: "human"` stage and optional WIP limits.
+
+### Project Manager role
+
+Paste this into the chat that should be the PM, after replacing the placeholders, then appoint it under **People and settings > AI Project Manager**. The request expires after 15 minutes.
+
+> Request the AI Project Manager role on this board. Call `update_board` with `{"stateFile":"<absolute state-file path>","actor":"<your existing board actor label>","ops":[{"op":"pm_offer"}]}`. Give me the appointment reference, or report why the request stopped. Do not try another board or make any other board changes.
+
+The PM can set priority, queue unstarted work, request reviews and drop duplicate or obsolete tickets. It cannot take over active work, approve work or answer questions reserved for a person. The role belongs to the appointed chat; HTTP connections cannot be appointed. Check the connection without requesting: `get_board_state` with `{"help":"pm"}`.
+
+### State file and recovery
+
+- Use an absolute `stateFile`, for example `<project>/.board/board-state.json`, and keep its folder out of git.
+- Each save keeps the previous file as `<state>.bak`. Restore it with `npx mcp-dashboards board-recover --restore-backup --state <board-state.json>`.
+- Lost your only browser and have no passkey: `npx mcp-dashboards board-recover --state <board-state.json> --name <your name>` prints a one-time pairing code.
+- Before using 2.5.0 on an existing board, stop or reload every older server and watcher that uses its state file.
+- The page is served on this computer only. Its link, token and setup code keep other browsers out; they do not protect against other programs running under your account.
+
+### Wake the chat
+
+An agent sees the board only when it calls a board tool. `board-watch` wakes it with "Check the updates in the project board". Use the actor id the agent passes to the board tools. A watcher stops after 12 hours (`--max-hours`).
+
+**Claude Code**: add it as an `asyncRewake` `Stop` hook in `.claude/settings.json`. Never as a `SessionStart` hook: new VS Code chats in that folder then fail after 60 seconds.
+
+```json
+{
+  "hooks": {
+    "Stop": [{ "hooks": [{ "type": "command", "command": "npx -y mcp-dashboards board-watch --state /abs/path/.board/board-state.json --actor claude-code", "asyncRewake": true, "timeout": 43500 }] }]
+  }
+}
+```
+
+**Codex**: put this in `~/.codex/hooks.json` or `<repo>/.codex/hooks.json`, then run `/hooks` in Codex to trust it.
+
+```json
+{
+  "hooks": {
+    "Stop": [{ "hooks": [{ "type": "command", "command": "npx -y mcp-dashboards board-watch --for codex-stop --state /abs/path/.board/board-state.json --actor codex", "timeout": 60 }] }],
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "npx -y mcp-dashboards board-watch --for codex-prompt --state /abs/path/.board/board-state.json --actor codex", "timeout": 60 }] }]
+  }
+}
+```
+
+**Any agent CLI**: `--run` starts the command with the message on stdin and in `MCP_DASHBOARDS_WAKE`. A failed run is retried every 10 minutes.
+
+```sh
+npx -y mcp-dashboards board-watch --state /abs/path/.board/board-state.json --actor codex --run "codex exec resume <SESSION_ID> -"
+```
+
+**Scheduled check**: `--once` checks one time and exits.
+
+```sh
+npx -y mcp-dashboards board-watch --state /abs/path/.board/board-state.json --actor screen-checker --once --run "claude -p --model sonnet"
+```
 
 ## Themes
 
@@ -236,9 +404,9 @@ For public APIs, use the URL directly:
 
 ## How It Works
 
-Built on [MCP Apps](https://modelcontextprotocol.io/docs/extensions/apps). You ask the AI to visualize data, it calls the right tool, and the chart renders inline in your conversation. Self-contained - zero CDN, zero external requests.
+Built on [MCP Apps](https://modelcontextprotocol.io/docs/extensions/apps). You ask the AI to visualize data, it calls the right tool, and the chart renders inline in your conversation. Self-contained - all code and libraries are bundled, no CDN. The one exception is typography: themed fonts are loaded from Google Fonts unless you use `typography=system` (the board's default), pass `offline=true` on a tool call, or run the server with `MCP_DASHBOARDS_OFFLINE=1`, any of which makes every page fully offline.
 
-**MCP Apps supported** (inline rendering): Claude Desktop, VS Code Insiders + MCP Apps extension, Goose, Postman.
+**MCP Apps supported** (inline rendering): the clients marked Yes in [Works in](#works-in).
 
 **No MCP Apps support?** No problem. Every chart response also includes a clickable link to the same interactive chart in your browser:
 - `http://localhost:PORT/chart/{id}` - the clickable link in chat. Backed by a tiny same-machine HTTP server bound to 127.0.0.1, lazy-started on the first preview request.
@@ -248,14 +416,19 @@ Why both: Claude Code (VS Code) strips `file://`, `vscode://`, and `command://` 
 
 ## Configuration
 
+**Upgrading HTTP deployments to 2.5.0:** `MCP_CORS_ALLOWED_ORIGINS=*` now stops startup; list exact origins. A non-local Host needs `MCP_HTTP_ALLOWED_HOSTS`.
+
 All optional. Defaults are safe - set these only if you need to override.
 
 | Env var | Default | What it does |
 |---------|---------|--------------|
 | `MCP_DASHBOARDS_RETAIN_DAYS` | `7` | How long to keep chart preview HTML files on disk. `0` disables auto-cleanup. |
-| `MCP_DASHBOARDS_DISABLE_PREVIEW` | unset | Kill switch - no HTML files written, no preview server started, no preview links. Inline rendering still works in MCP Apps clients. |
-| `MCP_HTTP_BIND_HOST` | `127.0.0.1` | HTTP-transport bind host. Stays on localhost by default. Set to `0.0.0.0` only if you trust your network. |
-| `MCP_CORS_ALLOWED_ORIGINS` | localhost only | Comma-separated origins allowed to call the HTTP endpoint from a browser. Set this to add a non-localhost origin (e.g. `https://your-app.com`). |
+| `MCP_DASHBOARDS_DISABLE_PREVIEW` | unset | Kill switch - no HTML files written, no preview server started, no preview links. Inline rendering still works in MCP Apps clients. The project board needs the preview server for its browser mode. |
+| `MCP_DASHBOARDS_BOARD_PORT` | `80,47474` | The port(s) every project board is served on, tried in order, so board links never change (port 80 keeps the port out of the link). `0` gives each session its own random port (links then change on every restart). |
+| `MCP_DASHBOARDS_OFFLINE` | unset | Set to `1` to skip web font loading on every chart so pages make zero outbound requests (local system fonts are used instead). Per-call equivalent: `offline=true`. |
+| `MCP_HTTP_BIND_HOST` | `127.0.0.1` | HTTP-transport bind host. Keep it on loopback when using a proxy on the same machine. |
+| `MCP_HTTP_ALLOWED_HOSTS` | localhost only | Additional allowed HTTP Host names, comma-separated and without ports. Set this if your authenticated proxy forwards a non-local Host. |
+| `MCP_CORS_ALLOWED_ORIGINS` | localhost on the HTTP port | Comma-separated exact browser origins that replace the default list. Wildcard `*` is not supported. |
 | `MCP_URL_ALLOWLIST` | empty | Comma-separated hostnames that bypass the SSRF guard for `render_from_url` / `poll_http`. Use only for internal endpoints you fully trust. |
 | `MCP_OUTBOUND_RATE_PER_SEC` | `10` | Per-host throttle for outbound HTTP calls. |
 | `MCP_OUTBOUND_BURST` | `20` | How many initial requests can fire immediately before the rate kicks in. |
@@ -264,11 +437,11 @@ All optional. Defaults are safe - set these only if you need to override.
 
 ### What's on disk
 
-Chart HTML files are written to `<system temp>/mcp-dashboards/` and auto-deleted after 7 days. The chart's built-in download button (PNG / PPT / A4) is the recommended way to save anything permanently.
+Chart HTML files are written to `<system temp>/mcp-dashboards/` and auto-deleted after 7 days. The chart's built-in download button (PNG / PPT / A4) is the recommended way to save anything permanently. A project board keeps its current state in the `stateFile` you named, older activity beside it (`board-state.history.jsonl` for `board-state.json`), and proof pictures in a sibling `media` folder. Keep the board directory, including the archive and recovery copies, out of git. If you move the board, keep these files together. Next to the charts sits `boards.json`, the list of open boards (board id, state file path, the page's access token, and the version and local port of the session that opened it) that lets every session serve the same link, and `board-watch` keeps a lock file and the list of messages it has woken a chat for in `mcp-dashboards-watch/`.
 
 Ask your AI to *"list chart files"* or *"delete chart files older than 1 day"* anytime - invokes `list_chart_files` / `delete_chart_files`.
 
-**Requirements:** Node.js 18+.
+**Requirements:** Node.js 20+.
 
 <details>
 <summary><strong>Contributing</strong></summary>
@@ -278,11 +451,23 @@ git clone https://github.com/KyuRish/mcp-dashboards.git
 cd mcp-dashboards
 npm install
 npm run build
+npm test        # project board store tests (after a build)
 npm run serve   # http://localhost:3001
 npm run dev     # watch mode
 ```
 
 </details>
+
+## Development checks
+
+```bash
+npm run typecheck:server
+npm run typecheck:board
+npm test               # builds, then runs the backend tests
+npm run test:browser   # needs PLAYWRIGHT_PYTHON (playwright==1.61.0) and PLAYWRIGHT_BROWSERS_PATH
+```
+
+CI runs both suites on pull requests and pushes to `master`.
 
 ## Support
 
@@ -295,11 +480,11 @@ Built by [Rishabh Dogra](https://www.linkedin.com/in/rishabh-dogra-cloud) - conn
 
 ## Privacy
 
-All processing happens locally. No data is collected, transmitted, or stored externally.
+The server processes and stores board data locally. If your AI client uses a cloud model, the client can send the board data returned by a tool to that model provider.
 
-External calls only happen when *you* explicitly ask - `render_from_url` and `poll_http` need a URL or preset you provide. Both refuse to fetch private, loopback, or link-local addresses (your `192.168.*` network, AWS metadata at `169.254.169.254`, etc.) so a prompt-injected AI can't quietly reach internal services. They also throttle per hostname so a runaway loop won't get your IP banned from a real API.
+External data fetches through `render_from_url` and `poll_http` need a URL or preset supplied to the tool. Both refuse to fetch private, loopback, or link-local addresses (your `192.168.*` network, AWS metadata at `169.254.169.254`, etc.) so a prompt-injected AI can't quietly reach internal services. They also throttle per hostname so a runaway loop won't get your IP banned from a real API.
 
-Credentials in env var presets never leave your machine. The browser preview server and the optional HTTP transport both bind to `127.0.0.1` by default and are not reachable from other devices. Chart HTML files live in your system temp folder and auto-delete after 7 days. See [Configuration](#configuration) to change any of this.
+Credentials in env var presets never leave your machine. The browser preview server and the optional HTTP transport both bind to `127.0.0.1` by default and are not reachable from other devices. Chart HTML files live in your system temp folder and auto-delete after 7 days. The board's current state and its activity archive are separate local files, and the board page talks only to the loopback preview server, guarded by a per-board token, a same-origin check and a Host check against DNS rebinding. Themed fonts come from Google Fonts unless you go offline (see [Configuration](#configuration)); that request carries no chart data. See [Configuration](#configuration) to change any of this.
 
 ## License
 

@@ -1,0 +1,52 @@
+name: Board checks
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: npm ci
+      - run: npm run typecheck:server
+      - run: npm run typecheck:board
+      - run: npm test
+      - run: npm pack --dry-run
+
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.qa/browsers
+      PLAYWRIGHT_PYTHON: ${{ github.workspace }}/.qa/browser-venv/bin/python
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: astral-sh/setup-uv@v6
+      - run: npm ci
+      - run: uv venv --python 3.12 .qa/browser-venv
+      - run: uv pip install --python "$PLAYWRIGHT_PYTHON" playwright==1.61.0
+      - run: '"$PLAYWRIGHT_PYTHON" -m playwright install --with-deps chromium'
+      - run: npm run test:browser
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: board-browser-evidence
+          path: .qa/ui-quality/smoke/
+          retention-days: 7

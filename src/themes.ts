@@ -1045,9 +1045,15 @@ export function applyTheme(element: HTMLElement, theme: ThemePreset): void {
 // ── Font Loading ────────────────────────────────────────────────────────
 
 const _loadedFonts = new Set<string>();
+let _offline = false;
+
+// Offline pages make no outbound requests: fonts fall through to each typography set's local stacks.
+export function setOfflineMode(offline: boolean): void {
+  _offline = offline;
+}
 
 export function loadThemeFonts(typography: TypographySet): void {
-  if (!typography.googleFontsUrl) return;
+  if (_offline || !typography.googleFontsUrl) return;
   if (_loadedFonts.has(typography.googleFontsUrl)) return;
   _loadedFonts.add(typography.googleFontsUrl);
 

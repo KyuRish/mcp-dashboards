@@ -314,10 +314,10 @@ export function tooltipStyle() {
   };
 }
 
+// Escapes quotes too, so the result is safe in attribute values as well as text.
+const HTML_ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 export function escapeHtml(s: string): string {
-  const div = document.createElement("div");
-  div.textContent = s;
-  return div.innerHTML;
+  return String(s).replace(/[&<>"']/g, (ch) => HTML_ESCAPES[ch]);
 }
 
 /**
@@ -444,29 +444,42 @@ export function showToast(message: string, isError = false): void {
   const header = document.querySelector<HTMLElement>(".header, .chart-card__header");
   const topPx = header ? header.getBoundingClientRect().bottom + 8 : 12;
 
+  // One stack, so quick successive toasts line up.
+  let stack = document.getElementById("mcpdash-toasts");
+  if (!stack) {
+    stack = document.createElement("div");
+    stack.id = "mcpdash-toasts";
+    stack.style.cssText = "position:fixed;right:12px;z-index:999;display:flex;flex-direction:column;align-items:flex-end;gap:6px;max-width:min(420px,calc(100vw - 24px));pointer-events:none;";
+    document.body.appendChild(stack);
+  }
+  stack.style.top = `${topPx}px`;
+  while (stack.children.length >= 4) stack.firstElementChild?.remove();
+
   const toast = document.createElement("div");
   toast.style.cssText = `
-    position:fixed;top:${topPx}px;right:12px;
     padding:8px 16px;border-radius:8px;font-size:12px;font-weight:500;
-    color:#fff;z-index:999;opacity:0;transform:translateY(-8px);
+    color:#fff;opacity:0;transform:translateY(-8px);pointer-events:auto;cursor:default;
     transition:opacity 0.25s ease,transform 0.25s ease;
-    background:${isError ? "var(--negative,#DC2626)" : "var(--positive,#16A34A)"};
+    background:${isError ? "color-mix(in srgb, var(--negative,#DC2626) 72%, #000)" : "color-mix(in srgb, var(--positive,#16A34A) 62%, #000)"};
   `;
+  toast.setAttribute("role", isError ? "alert" : "status");
+  toast.setAttribute("aria-live", isError ? "assertive" : "polite");
   toast.textContent = message;
-  document.body.appendChild(toast);
+  stack.appendChild(toast);
 
-  // Slide in
   requestAnimationFrame(() => {
     toast.style.opacity = "1";
     toast.style.transform = "translateY(0)";
   });
 
-  // Fade out and remove
-  setTimeout(() => {
+  const hide = () => {
     toast.style.opacity = "0";
     toast.style.transform = "translateY(-8px)";
-    toast.addEventListener("transitionend", () => toast.remove(), { once: true });
-  }, 2500);
+    setTimeout(() => toast.remove(), 300);
+  };
+  toast.addEventListener("click", hide, { once: true });
+  // Errors stay long enough to read; a longer message gets more time.
+  setTimeout(hide, (isError ? 6000 : 3000) + Math.min(4000, message.length * 25));
 }
 
 /** Save a file via the server-side save_file tool (bypasses iframe sandbox) */
@@ -648,7 +661,7 @@ export async function saveCanvasViaServer(canvas: HTMLCanvasElement, filename: s
 /** Add a PNG export button for CSS/SVG charts (uses html2canvas on an off-screen clone) */
 export function addHtmlExportButton(
   container: HTMLElement,
-  filename: string,
+  filename: string | (() => string),
   prepareClone?: (clone: HTMLElement) => void,
 ): void {
   const header = container.querySelector(".chart-card__header");
@@ -737,7 +750,7 @@ export function addHtmlExportButton(
       clone.remove();
       overrideStyle.remove();
 
-      await saveCanvasViaServer(canvas, filename);
+      await saveCanvasViaServer(canvas, typeof filename === "function" ? filename() : filename);
     } catch (e: any) {
       console.error("HTML export failed:", e);
       showToast(`Export failed: ${e.message}`, true);

@@ -23,6 +23,7 @@ jobs:
           registry-url: 'https://registry.npmjs.org'
           package-manager-cache: false
       - run: npm ci
+      - run: npm test
       - run: npm publish
         env:
           # setup-node with registry-url injects a placeholder NODE_AUTH_TOKEN
