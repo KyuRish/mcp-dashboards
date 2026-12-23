@@ -1,4 +1,4 @@
-import { clip, IDLE_AFTER_MS, MAX_ACTIVITY, PRIORITY_RANK, workOrder,aiReviewOverdue, autoCompleteBlocker, claimEndsAt, claimRefusal, columnKind, humanAssigned, implementers, isAiActor, kindOfColumn, leftText, localYmd, mentionsIn, missingSections, now, passkeyNames, reviewColumn, reviewStageOf, roomForReader, roomPhase, roomWaitingOn, stageOfColumn, sweepLocks, unseenChecks, utcTime } from "./board-model.js";
+import { clip, IDLE_AFTER_MS, MAX_ACTIVITY, PRIORITY_RANK, workOrder,aiReviewOverdue, autoCompleteBlocker, claimEndsAt, claimRefusal, columnKind, humanAssigned, implementers, isAiActor, kindOfColumn, leftText, localYmd, mentionsActor, missingSections, now, passkeyNames, reviewColumn, reviewStageOf, roomForReader, roomPhase, roomWaitingOn, stageOfColumn, sweepLocks, unseenChecks, utcTime } from "./board-model.js";
 import { cardStatus } from "./board-status.js";
 import { alignmentOf, basisOf, decisionView, hiddenScope, splitScope } from "./board-basis.js";
 import type { DecisionView } from "./board-basis.js";
@@ -531,7 +531,7 @@ function freshComments(v: BoardState, actor: string, since: number | undefined, 
     for (const m of c.comments ?? []) {
       if (m.by === actor || m.v < replied) continue;
       if (!(since !== undefined ? m.v > since : Date.parse(m.at) > dayAgo)) continue;
-      const mentioned = mentionsIn(m.text).includes(actor);
+      const mentioned = mentionsActor(m.text, actor);
       if (!mentioned && !related(c)) continue;
       const human = m.kind === "human";
       out.push({ c, m, mentioned, human, key: human ? seenKey.comment(c.id, m.id) : seenKey.note(c.id, m.id) });

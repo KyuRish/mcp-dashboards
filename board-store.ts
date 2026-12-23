@@ -1,4 +1,4 @@
-import { BOARD_ACTOR, COLUMN_KINDS, HOUR_MS, MAX_ACTIVITY, PRIORITY_RANK, SECTION_KEYS, SECTION_LABELS, aiOwnedText, aiReviewOverdue, actsFor, aiStartRefusal, autoCompleteBlocker, blockerText, claimEndsAt, claimRefusal, columnKind, chatPartOf, columnLabel, implementers, isAiActor, isPersonName, kindOfColumn, mentionsIn, missingSections, now, ownerFor, prioritySetByPerson, reviewColumn, reviewStageOf, roomForReader, roomPhase, roomWaitingOn, stageOfColumn, sharesChatWith, sweepLocks, unseenChecks, utcTime, waitRight, waitsFor, waitTarget } from "./board-model.js";
+import { BOARD_ACTOR, COLUMN_KINDS, actorNamed, HOUR_MS, MAX_ACTIVITY, PRIORITY_RANK, SECTION_KEYS, SECTION_LABELS, aiOwnedText, aiReviewOverdue, actsFor, aiStartRefusal, autoCompleteBlocker, blockerText, claimEndsAt, claimRefusal, columnKind, chatPartOf, columnLabel, implementers, isAiActor, isPersonName, kindOfColumn, mentionsIn, missingSections, now, ownerFor, prioritySetByPerson, reviewColumn, reviewStageOf, roomForReader, roomPhase, roomWaitingOn, stageOfColumn, sharesChatWith, sweepLocks, unseenChecks, utcTime, waitRight, waitsFor, waitTarget } from "./board-model.js";
 import type {
   AskExplainer, AskReplacement, AskInput, AskOption, AskedDecision, ExplainerChart, ExplainerFlow, AcceptanceCheck, ActorKind, ApplyOptions, ApplyResult, BoardActivity, BoardCard,
   BoardColumn, BoardInit, BoardMode, BoardOp, BoardPasskey, BoardPolicy,
@@ -3834,7 +3834,7 @@ export function applyOps(state: BoardState, rawOps: unknown, opts: ApplyOptions)
           const card = getCard(id, "hand over");
           aiCanTouch(work, who, card, "hand over");
           aiLeavesFinished(work, who, card);
-          const to = cleanActor(op.to);
+          const to = actorNamed(work.actors, cleanActor(op.to));
           if (!to) throw new BoardError("handoff needs 'to': the actor id taking the ticket over");
           if (who.role === "ai" && !actsFor(work, actor, card.owner) && !card.workers.includes(actor) && card.claim?.by !== actor && !waitsFor(work, card, actor)) {
             throw new BoardForbidden(card.owner ? `Only ${card.owner} (or a human) can hand ${id} over` : `${id} is not yours to hand over: take it with op "claim" first, or ask a human to assign it`);

@@ -33,6 +33,8 @@ export interface AskHost {
   shot(img: ProofImage, caption: string, size: "lg" | "sm" | "card"): string;
   /** key is an option id, or "" for the clip of the whole question. */
   clip(card: string, key: string): ClipLink;
+  /** The name people see for an actor. */
+  name(id: string): string;
 }
 
 export interface PathStep { step: "work" | "wait" | "done"; label: string; text: string; state: "past" | "current" | "next" }
@@ -105,7 +107,7 @@ export function replacementHtml(h: AskHost, o: AskFormOpts, d: CardAsk, view: Re
   }).join("");
   const may = !o.blocked;
   const consent = !may ? "" : view.missing.length
-    ? `<p class="bd-decide__blocked">${esc(view.missing.join(", "))} no longer governs here, so this replacement cannot be applied. Ask ${esc(d.by)} to revise it.</p>`
+    ? `<p class="bd-decide__blocked">${esc(view.missing.join(", "))} no longer governs here, so this replacement cannot be applied. Ask ${esc(h.name(d.by))} to revise it.</p>`
     : `<label class="bd-replace__consent"${r.choice ? " hidden" : ""}><input type="checkbox" class="bd-decide__consent" data-card="${esc(o.card)}" data-sig="${esc(view.sig)}"> I agree: ${esc(ids)} is replaced by this change. It stays in the history.</label>`;
   return `<section class="bd-replace" data-replace-choice="${esc(r.choice ?? "")}" aria-label="Proposed change to a decision in force">
       <h5 class="bd-replace__h">Proposed change to a decision in force</h5>
@@ -157,7 +159,7 @@ export function askFormHtml(h: AskHost, o: AskFormOpts): string {
   const statusHtml = `<span class="bd-decide__status" role="status" data-state="${st.state}">${esc(st.text)}</span>`;
   const answer = !may ? "" : o.drop
     ? `<div class="bd-decide__actions"><button type="button" class="bd-btn bd-btn--danger bd-btn--small bd-decide__drop" ${card}>Drop it</button><button type="button" class="bd-btn bd-btn--small bd-decide__keep" ${card}>Keep it</button>${statusHtml}</div><p class="bd-decide__hint">Keep it and an agent may take the ticket again.</p>`
-    : `<label class="bd-decide__notel"><span>${options ? `Add a note <span class="bd-decide__opt-hint">(optional)</span>` : "Your answer"}</span><textarea class="bd-decide__answer" ${card} rows="2" maxlength="4000" placeholder="${esc(options ? `Anything ${d.by} should know with your choice` : `It goes to ${d.by} and is kept as a decision record`)}"></textarea></label>
+    : `<label class="bd-decide__notel"><span>${options ? `Add a note <span class="bd-decide__opt-hint">(optional)</span>` : "Your answer"}</span><textarea class="bd-decide__answer" ${card} rows="2" maxlength="4000" placeholder="${esc(options ? `Anything ${h.name(d.by)} should know with your choice` : `It goes to ${h.name(d.by)} and is kept as a decision record`)}"></textarea></label>
       ${noteMediaFields(`${card} data-ref="${esc(ref)}"`)}
       <label class="bd-decide__changes"><input type="checkbox" class="bd-decide__req" ${card}> Changes what must be built</label>
       <div class="bd-decide__actions"><button type="button" class="bd-btn bd-btn--primary bd-btn--small bd-decide__go" ${card}${o.busy ? ` disabled aria-busy="true"` : ""}>${options ? "Save decision" : "Send answer"}</button>${statusHtml}</div>

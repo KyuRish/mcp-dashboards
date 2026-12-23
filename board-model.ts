@@ -727,6 +727,22 @@ export function mentionsIn(text: string): string[] {
   return [...new Set([...text.matchAll(/(?:^|[\s(])@([A-Za-z0-9_.:+-]{1,64})/g)].map((m) => m[1].replace(/[.:]+$/, "")))];
 }
 
+/** An agent's name as people see it: its id with AI- in front, never twice. */
+export function aiName(id: string): string {
+  return id === BOARD_ACTOR || /^ai(?![a-z0-9])/i.test(id) ? id : `AI-${id}`;
+}
+
+/** The id a typed name stands for: AI-Echo is the agent Echo unless an actor has that very id. */
+export function actorNamed(actors: Record<string, { kind: string }>, name: string): string {
+  if (actors[name]) return name;
+  const id = name.replace(/^ai-/i, "");
+  return id !== name && actors[id]?.kind === "ai" ? id : name;
+}
+
+export function mentionsActor(text: string, actor: string): boolean {
+  return mentionsIn(text).some((n) => n === actor || n === aiName(actor));
+}
+
 export function kindOfColumn(state: BoardState, colId: string): ColumnKind {
   const col = state.columns.find((c) => c.id === colId);
   return col ? columnKind(col) : "unstarted";

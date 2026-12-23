@@ -22,13 +22,13 @@ try:
             assert reply.get("ok"), reply
         page.locator(".bd-btn--settings").click()
         names = page.locator(".bd-access__table")
-        expect(names.get_by_text("coordinator/quiet", exact=True)).to_be_visible(timeout=10000)
-        expect(names.get_by_text("coordinator/active", exact=True)).to_be_visible()
+        expect(names.get_by_text("AI-coordinator/quiet", exact=True)).to_be_visible(timeout=10000)
+        expect(names.get_by_text("AI-coordinator/active", exact=True)).to_be_visible()
         page.clock.fast_forward(61 * 60 * 1000)
         expect(page.get_by_text("1 past worker hidden.", exact=False)).to_be_visible()
-        expect(names.get_by_text("coordinator/quiet", exact=True)).to_have_count(0)
-        expect(names.get_by_text("coordinator/active", exact=True)).to_be_visible()
-        expect(names.get_by_text("coordinator", exact=True)).to_be_visible()
+        expect(names.get_by_text("AI-coordinator/quiet", exact=True)).to_have_count(0)
+        expect(names.get_by_text("AI-coordinator/active", exact=True)).to_be_visible()
+        expect(names.get_by_text("AI-coordinator", exact=True)).to_be_visible()
         assert not errors, errors
         ctx.close()
         browser.close()

@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { test } from 'node:test';
 
-const readme = fs.readFileSync(new URL('../README.md', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
-const section = readme.split('### Give your AI the board\n')[1]?.split('### Board workflow\n')[0] ?? '';
+const guide = fs.readFileSync(new URL('../docs/project-board.md', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+const section = guide.split('### Give your AI the board\n')[1]?.split('### Board workflow\n')[0] ?? '';
 const prompt = section.match(/```text\n([\s\S]*?)\n```/)?.[1] ?? '';
 const words = prompt.replace(/\s+/g, ' ');
 

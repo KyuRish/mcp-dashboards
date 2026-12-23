@@ -14,7 +14,7 @@ import { quickLook, adviceShort, adviceLong, sessionShort, sessionLong } from ".
 import { renderSettings, type SettingsHost } from "./board-settings.js";
 import { cardStatus, type CardStatus, type StatusWaiting } from "../../board-status.js";
 import { alignmentOf, basisOf, cardDecisions, decisionLinks, parseBasis, splitScope, type Alignment } from "../../board-basis.js";
-import type { BoardCard as ModelCard, BoardState as ModelState, DecisionRecord } from "../../board-model.js";
+import { actorNamed, aiName, type BoardCard as ModelCard, type BoardState as ModelState, type DecisionRecord } from "../../board-model.js";
 import { askFormHtml, askRef, clipHtml, inboxHtml, pathHtml, reportHtml, requestHtml, type AskHost, type AskStatus, type CardAsk, type ClipLink, type DoneEntry, type Explainer, type InboxItem, type PathStep, type ReplaceView } from "./board-decisions.js";
 import { NOTE_IMAGE_COUNT, NOTE_IMAGE_LIMIT, noteVideoLink } from "../../board-note-media.js";
 import { encodeNoteImages } from "./board-note-fields.js";
@@ -581,7 +581,11 @@ function fieldKey(el: FieldEl): string {
 }
 
 function isDirty(el: FieldEl): boolean {
-  if (el instanceof HTMLSelectElement) return [...el.options].some((o) => o.selected !== o.defaultSelected);
+  if (el instanceof HTMLSelectElement) {
+    // With no option marked as selected, the browser starts on the first one.
+    const options = [...el.options], marked = options.some((o) => o.defaultSelected);
+    return options.some((o, i) => o.selected !== (marked ? o.defaultSelected : i === 0));
+  }
   if (el instanceof HTMLInputElement && (el.type === "checkbox" || el.type === "radio")) return el.checked !== el.defaultChecked;
   return el.value !== el.defaultValue;
 }
@@ -834,7 +838,7 @@ export function renderBoard(container: HTMLElement, payload: BoardPayload): void
       if (clipOf(clipCard, clipKey) !== "loading") el.outerHTML = clipHtml(askHost, clipCard, clipKey, clipLabel);
     });
   };
-  const askHost: AskHost = { esc: escapeHtml, rich: richText, shot: (img, caption, size) => shotHtml(img, caption, size), clip: (card, key) => clipOf(card, key) };
+  const askHost: AskHost = { esc: escapeHtml, rich: richText, shot: (img, caption, size) => shotHtml(img, caption, size), clip: (card, key) => clipOf(card, key), name: (id) => nameOf(id) };
   const askHasClip = (d?: CardAsk): boolean => !!d && (!!d.video || (d.options ?? []).some((o) => !!o.video));
   const applyRefs = (root: HTMLElement | null, card: Card, still: () => boolean) => {
     const hit = refsCache.get(card.id);
@@ -853,12 +857,12 @@ export function renderBoard(container: HTMLElement, payload: BoardPayload): void
   const heroOf = (card: Card): ProofImage | undefined => (card.checks ?? []).flatMap(shotsOf).find((i) => !i.removed);
   // A check the agent could not prove, or a screen check proven without a picture: shows why.
   const notSeenHtml = (k: Check, nowMs: number): string => (k.unproven && !k.evidence
-    ? `<div class="bd-check__unp">Not proven: ${richText(k.unproven.reason)} <span class="bd-feed__when">${escapeHtml(k.unproven.by)} · ${relTime(k.unproven.at, nowMs)}</span></div>`
+    ? `<div class="bd-check__unp">Not proven: ${richText(k.unproven.reason)} <span class="bd-feed__when">${escapeHtml(nameOf(k.unproven.by))} · ${relTime(k.unproven.at, nowMs)}</span></div>`
     : k.picture && k.evidence && !(k.evidence.images ?? []).length && k.look?.result !== "matches" ? `<div class="bd-check__unp">No picture: the proof does not show the screen</div>` : "");
   const LOOK_LABEL = { matches: "Seen on screen: it matches", differs: "Seen on screen: it does not match", could_not: "Could not look at the screen" } as const;
   // What a screen checker agent saw when it opened the screen itself.
   const lookHtml = (k: Check, nowMs: number): string => (k.look
-    ? `<div class="bd-check__look is-${k.look.result}">${LOOK_LABEL[k.look.result]}: ${richText(k.look.note)} <span class="bd-feed__when">${escapeHtml(k.look.by)}, screen checker · ${relTime(k.look.at, nowMs)}</span></div>`
+    ? `<div class="bd-check__look is-${k.look.result}">${LOOK_LABEL[k.look.result]}: ${richText(k.look.note)} <span class="bd-feed__when">${escapeHtml(nameOf(k.look.by))}, screen checker · ${relTime(k.look.at, nowMs)}</span></div>`
     : "");
   // A check's pictures, before and after side by side when there is a before picture.
   const pairHtml = (before: ProofImage[], after: ProofImage[], caption: string, size: "lg" | "sm"): string =>
@@ -899,18 +903,18 @@ export function renderBoard(container: HTMLElement, payload: BoardPayload): void
       checks.length ? `<li class="${proven === checks.length ? "is-ok" : "is-wait"}">${proven} of ${checks.length} checks proven</li>` : "",
       unp ? `<li class="is-wait">${unp} not proven: the agent says why</li>` : "",
       pics.length ? `<li>${pics.length} picture${pics.length === 1 ? "" : "s"}</li>` : needPic ? `<li class="is-wait">No picture</li>` : "",
-      looked.length ? `<li class="${looked.every((k) => k.look!.result === "matches") ? "is-ok" : looked.some((k) => k.look!.result === "differs") ? "is-neg" : "is-wait"}">Screen seen by ${escapeHtml([...new Set(looked.map((k) => k.look!.by))].join(", "))}: ${seenText}</li>` : "",
+      looked.length ? `<li class="${looked.every((k) => k.look!.result === "matches") ? "is-ok" : looked.some((k) => k.look!.result === "differs") ? "is-neg" : "is-wait"}">Screen seen by ${escapeHtml([...new Set(looked.map((k) => nameOf(k.look!.by)))].join(", "))}: ${seenText}</li>` : "",
       rc.marks?.length ? `<li class="is-wait">Written with technical words: ${escapeHtml(rc.marks.join("; "))}</li>` : "",
       ar?.marks?.length ? `<li class="is-wait">The AI review summary has technical words: ${escapeHtml(ar.marks.join("; "))}</li>` : "",
-      ar?.status === "passed" ? `<li class="is-ok">Checked by ${escapeHtml(ar.by ?? "another AI")} (${sessionShort(ar.session)})${ar.confidence ? `, ${escapeHtml(ar.confidence)} confidence` : ""}</li>`
+      ar?.status === "passed" ? `<li class="is-ok">Checked by ${escapeHtml(nameOf(ar.by ?? "another AI"))} (${sessionShort(ar.session)})${ar.confidence ? `, ${escapeHtml(ar.confidence)} confidence` : ""}</li>`
         : ar?.status === "pending" ? `<li class="is-wait">No other AI has checked it yet</li>`
-        : ar?.status === "changes" ? `<li class="is-neg">Sent back by ${escapeHtml(ar.by ?? "an AI")}</li>` : "",
+        : ar?.status === "changes" ? `<li class="is-neg">Sent back by ${escapeHtml(nameOf(ar.by ?? "an AI"))}</li>` : "",
     ].join("");
     return `<section class="bd-result ${old ? "is-old" : ""}" aria-label="Result">
-      <div class="bd-result__head">${meta ? `<span class="bd-outcome bd-outcome--${meta.tone}">${meta.label}</span>` : `<span class="bd-result__label">In plain words</span>`}<span class="bd-feed__when">${escapeHtml(rc.by)} · ${relTime(rc.at, nowMs)}${old ? " · before it was sent back" : ""}</span></div>
+      <div class="bd-result__head">${meta ? `<span class="bd-outcome bd-outcome--${meta.tone}">${meta.label}</span>` : `<span class="bd-result__label">In plain words</span>`}<span class="bd-feed__when">${escapeHtml(nameOf(rc.by))} · ${relTime(rc.at, nowMs)}${old ? " · before it was sent back" : ""}</span></div>
       <p class="bd-result__found">${richText(rc.found)}</p>
       ${meta?.hint && !old ? `<p class="bd-result__hint">${escapeHtml(meta.hint)}</p>` : ""}
-      ${hero ? `<div class="bd-result__shot">${heroBefore.length ? pairHtml(heroBefore.slice(0, 1), [hero.img], hero.k.text, "lg") : shotHtml(hero.img, hero.k.text, "lg")}${heroLook ? `<p class="bd-result__shotby is-${heroLook.result}">Picture taken by ${escapeHtml(heroLook.by)}, the screen checker. ${LOOK_LABEL[heroLook.result]}.</p>` : ""}</div>` : ""}
+      ${hero ? `<div class="bd-result__shot">${heroBefore.length ? pairHtml(heroBefore.slice(0, 1), [hero.img], hero.k.text, "lg") : shotHtml(hero.img, hero.k.text, "lg")}${heroLook ? `<p class="bd-result__shotby is-${heroLook.result}">Picture taken by ${escapeHtml(nameOf(heroLook.by))}, the screen checker. ${LOOK_LABEL[heroLook.result]}.</p>` : ""}</div>` : ""}
       ${facts ? `<ul class="bd-result__facts">${facts}</ul>` : ""}
       <div class="bd-result__files" data-files data-pics="${pics.length}" hidden></div>
       <dl class="bd-recap__list bd-result__more"><dt>Looked for</dt><dd>${richText(rc.lookedFor)}</dd><dt>Next</dt><dd>${richText(rc.next)}</dd></dl>
@@ -1162,6 +1166,8 @@ export function renderBoard(container: HTMLElement, payload: BoardPayload): void
   const canAdmin = () => !!actor && myRole() === "admin";
   // Kind comes only from the channel a write arrived through; unknown until someone writes, never guessed from the name.
   const actorKindOf = (id: string): ActorKind | "unknown" => state.actors[id]?.kind ?? (id === actor ? "human" : "unknown");
+  // Display only: ops, keys and form values carry the id.
+  const nameOf = (id: string): string => actorKindOf(id) === "ai" ? aiName(id) : id;
   function quietWorkers(now = Date.now()): Set<string> {
     const live = new Set(Object.values(state.cards).filter((c) => c.claim && claimEnds(c.claim) > now).map((c) => c.claim!.by));
     return new Set(Object.values(state.actors).filter((a) => {
@@ -1188,16 +1194,16 @@ export function renderBoard(container: HTMLElement, payload: BoardPayload): void
   const roomStatusText = (r: Room) => {
     const p = roomPhaseOf(r);
     if (p === "closed") return r.closeReason === "idle" ? "closed after going quiet" : r.synthesis ? "concluded" : "closed";
-    return p === "synthesis" ? `waiting for ${r.chair}'s conclusion` : `round ${r.round} of ${r.limits.rounds}${r.round === 1 ? " · blind" : ""}`;
+    return p === "synthesis" ? `waiting for ${nameOf(r.chair)}'s conclusion` : `round ${r.round} of ${r.limits.rounds}${r.round === 1 ? " · blind" : ""}`;
   };
   // Seen receipts (keys as the server makes them): the first agent whose reply carried a message.
   const seenOf = (key: string): { by: string; at: string } | null => {
     const first = Object.entries(state.seen?.[key] ?? {}).sort((a, b) => a[1].localeCompare(b[1]))[0];
     return first ? { by: first[0], at: first[1] } : null;
   };
-  const seenText = (key: string) => { const s = seenOf(key); return s ? `seen by ${s.by} ${clock(Date.parse(s.at))}` : "not seen by an agent yet"; };
+  const seenText = (key: string) => { const s = seenOf(key); return s ? `seen by ${nameOf(s.by)} ${clock(Date.parse(s.at))}` : "not seen by an agent yet"; };
   const aiOn = (c: Card) => [c.owner, ...c.workers, ...(c.contributors ?? [])].some((a) => !!a && actorKindOf(a) === "ai");
-  const mentionsAi = (text: string) => [...text.matchAll(/(?:^|[\s(])@([A-Za-z0-9_.:+-]{1,64})/g)].some((m) => actorKindOf(m[1].replace(/[.:]+$/, "")) === "ai");
+  const mentionsAi = (text: string) => [...text.matchAll(/(?:^|[\s(])@([A-Za-z0-9_.:+-]{1,64})/g)].some((m) => actorKindOf(actorNamed(state.actors, m[1].replace(/[.:]+$/, ""))) === "ai");
   // A person's latest message to the agents on a ticket that no agent has answered yet.
   function lastAsk(c: Card): { key: string; at: string; what: string } | null {
     const asks: Array<{ key: string; at: string; what: string }> = [];
@@ -1221,7 +1227,7 @@ export function renderBoard(container: HTMLElement, payload: BoardPayload): void
     const kind = actorKindOf(id);
     const st = live && kind === "ai" ? agentState(id) : null;
     const doing = st && st.state !== "idle" ? st.state : null;
-    const title = `${id} (${id === "board" ? "automatic change" : kind === "ai" ? `AI${doing ? `, ${ORB_WORDS[doing]}` : ""}` : kind === "human" ? "human" : "has not written yet"})${extraTitle ? ` · ${extraTitle}` : ""}`;
+    const title = `${nameOf(id)} (${id === "board" ? "automatic change" : kind === "ai" ? `AI${doing ? `, ${ORB_WORDS[doing]}` : ""}` : kind === "human" ? "human" : "has not written yet"})${extraTitle ? ` · ${extraTitle}` : ""}`;
     const ini = initialsFor(id);
     const font = kind === "ai" && size < 18 ? 0 : Math.round(size * (ini.length > 2 ? 0.34 : 0.4));
     const ring = kind === "ai" ? `;--bd-orb-rw:${size <= 14 ? 2 : size >= 30 ? 3 : 2.5}px` : "";
@@ -1446,7 +1452,7 @@ export function renderBoard(container: HTMLElement, payload: BoardPayload): void
     }
     if (ui.search) {
       const q = ui.search.toLowerCase();
-      const hay = `${card.id} ${card.title} ${(card.labels ?? []).join(" ")} ${card.owner ?? ""} ${(card.collaborators ?? []).join(" ")} ${card.workers.join(" ")} ${card.queued?.for ?? ""} ${card.claim?.by ?? ""} ${card.story ?? ""} ${card.flag ?? ""} ${SECTION_KEYS.map((k) => card.sections[k]?.text ?? "").join(" ")} ${card.notes ?? ""} ${(card.comments ?? []).map((c) => c.text).join(" ")}`.toLowerCase();
+      const hay = `${card.id} ${card.title} ${(card.labels ?? []).join(" ")} ${[card.owner, ...(card.collaborators ?? []), ...card.workers, card.queued?.for, card.claim?.by].map((id) => id ? nameOf(id) : "").join(" ")} ${card.story ?? ""} ${card.flag ?? ""} ${SECTION_KEYS.map((k) => card.sections[k]?.text ?? "").join(" ")} ${card.notes ?? ""} ${(card.comments ?? []).map((c) => c.text).join(" ")}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -1508,20 +1514,20 @@ export function renderBoard(container: HTMLElement, payload: BoardPayload): void
       case "add": return `added ${b(a.id)} ${t(a.title)} in ${t(colLabel(a.to))}`;
       case "update": return `updated ${b(a.id)}${a.detail ? ` (${t(a.detail)})` : ""}`;
       case "comment": return `commented on ${b(a.id)}${a.title ? `: “${t(a.title)}”` : ""}`;
-      case "handoff": return `handed ${b(a.id)} from ${t(a.from || "nobody")} to ${t(a.to)}${a.title ? `: “${t(a.title)}”` : ""}`;
+      case "handoff": return `handed ${b(a.id)} from ${t(nameOf(a.from || "nobody"))} to ${t(nameOf(a.to ?? ""))}${a.title ? `: “${t(a.title)}”` : ""}`;
       case "guide": return `changed the board guide`;
-      case "release_name": return `released the name ${b(a.id)}`;
+      case "release_name": return `released the name ${b(nameOf(a.id))}`;
       case "mode": return `made the board ${t(a.title)}`;
       case "remove": return `removed ${b(a.id)}`;
       case "drop": return `dropped ${b(a.id)}${a.detail ? ` (${t(a.detail)})` : ""}`;
       case "pm_offer": return "requested appointment as AI Project Manager";
-      case "pm_appoint": return `appointed ${t(a.detail ?? "an AI")} as Project Manager`;
-      case "pm_revoke": return `revoked ${t(a.detail ?? "the AI")}'s Project Manager appointment`;
-      case "pm_dismiss": return `dismissed ${t(a.detail ?? "an AI")}'s Project Manager request`;
+      case "pm_appoint": return `appointed ${t(nameOf(a.detail ?? "an AI"))} as Project Manager`;
+      case "pm_revoke": return `revoked ${t(nameOf(a.detail ?? "the AI"))}'s Project Manager appointment`;
+      case "pm_dismiss": return `dismissed ${t(nameOf(a.detail ?? "an AI"))}'s Project Manager request`;
       case "pm_drop": return `dropped ${b(a.id)} as Project Manager${a.detail ? ` (${t(a.detail)})` : ""}`;
       case "pm_triage": return `triaged ${b(a.id)}: ${t(a.detail ?? "")}`;
       case "pm_reorder": return `reordered ${t(a.detail ?? "To Do tickets")} on the board`;
-      case "pm_review": return `requested an independent review of ${b(a.id)}: ${t(a.detail ?? "")}`;
+      case "pm_review": return `requested an independent review of ${b(a.id)}: ${t((a.detail ?? "").replace(/^[^:]+(?=: )/, nameOf))}`;
       case "pm_protect": return `${t(a.detail ?? "updated dependency")} ${t(a.to ?? "")} on ${b(a.id)}`;
       case "drop_ask": return `asked a person to drop ${b(a.id)}${a.detail ? ` (${t(a.detail)})` : ""}`;
       case "drop_kept": return `kept ${b(a.id)} (not dropped)`;
@@ -1536,7 +1542,7 @@ export function renderBoard(container: HTMLElement, payload: BoardPayload): void
       case "section_dropped": return `dropped “${t(a.title)}” on ${b(a.id)}`;
       case "section_reopened": return `reopened “${t(a.title)}” on ${b(a.id)}`;
       case "section_edit": return `edited “${t(a.title)}” on ${b(a.id)}`;
-      case "pick": return `queued ${b(a.id)} ${a.detail ? t(a.detail) : "for the AI"}`;
+      case "pick": return `queued ${b(a.id)} ${a.detail ? t(a.detail.replace(/^(for )(.+)$/, (_m, pre, id) => pre + nameOf(id))) : "for the AI"}`;
       case "unpick": return `took ${b(a.id)} off the AI queue`;
       case "approve_ai": return `approved ${b(a.id)} for AI work`;
       case "revoke_ai": return `revoked AI approval on ${b(a.id)}`;
@@ -1557,22 +1563,22 @@ export function renderBoard(container: HTMLElement, payload: BoardPayload): void
       case "room_close": return `closed room ${b(a.id)}${a.detail ? ` (${t(a.detail)})` : ""}`;
       case "passkey_signin": return "used a passkey to take their name in a new browser";
       case "ai_review_pass": return `passed the AI review of ${b(a.id)}${a.detail ? ` (${t(a.detail)})` : ""}`;
-      case "auto_complete": return `completed ${b(a.id)} under the pre-approved rule${a.detail ? ` (${t(a.detail)})` : ""}`;
+      case "auto_complete": return `completed ${b(a.id)} under the pre-approved rule${a.detail ? ` (${t(a.detail.replace(/^(reviewed by )(.+)$/, (_m, pre, id) => pre + nameOf(id)))})` : ""}`;
       case "hold": return `held ${b(a.id)} for a human review`;
       case "unhold": return `let ${b(a.id)} complete under the pre-approved rule again`;
-      case "untrust": return `reopened ${b(a.id)}, so ${t(a.from)} is no longer a trusted reviewer`;
+      case "untrust": return `reopened ${b(a.id)}, so ${t(nameOf(a.from ?? ""))} is no longer a trusted reviewer`;
       case "ai_review_changes": return `sent ${b(a.id)} back from AI review: “${t(a.title)}”`;
       case "claim": return `took ${b(a.id)} and started it`;
       case "handin": return `handed in ${b(a.id)} for review`;
-      case "claim_expired": return `ended ${t(a.from)}'s claim on ${b(a.id)}: ${t(a.detail)}`;
-      case "rollback": return `rolled back ${t(a.from)}'s claim on ${b(a.id)}: ${t(a.detail)}`;
-      case "release": return `released ${t(a.from)}'s claim on ${b(a.id)}${a.detail ? `: “${t(a.detail)}”` : ""}`;
+      case "claim_expired": return `ended ${t(nameOf(a.from ?? ""))}'s claim on ${b(a.id)}: ${t(a.detail)}`;
+      case "rollback": return `rolled back ${t(nameOf(a.from ?? ""))}'s claim on ${b(a.id)}: ${t(a.detail)}`;
+      case "release": return `released ${t(nameOf(a.from ?? ""))}'s claim on ${b(a.id)}${a.detail ? `: “${t(a.detail)}”` : ""}`;
       case "extend": return `asked for more time on ${b(a.id)} ${t(a.detail)}`;
       case "progress": return `on ${b(a.id)}: “${t(a.title)}”`;
       case "settings": return `changed board settings (${t(a.title)})`;
       case "label_add": return `added label ${b(a.id)}`;
       case "label_remove": return `removed label ${b(a.id)}`;
-      case "role": return `set ${b(a.id)} to ${t(a.title)}`;
+      case "role": return `set ${b(nameOf(a.id))} to ${t(a.title)}`;
       case "policy": return `changed the board policy${a.detail ? ` (${t(a.detail)})` : ""}`;
       case "lifecycle": return `set the board to ${t(a.title)}`;
       case "add_story": return `added story ${b(a.id)}`;
@@ -1587,7 +1593,7 @@ export function renderBoard(container: HTMLElement, payload: BoardPayload): void
   function announce(acts: Activity[]) {
     const others = acts.filter((x) => x.actor !== actor && x.op !== "progress" && !(x.op === "resolve_request" && state.requests[x.id]?.by === actor));
     if (!others.length) return;
-    const last = others.slice(-2).map((a) => `${a.actor} ${describe(a, false)}`).join("; ");
+    const last = others.slice(-2).map((a) => `${nameOf(a.actor)} ${describe(a, false)}`).join("; ");
     showToast(others.length > 2 ? `${last} (+${others.length - 2} more in Activity)` : last);
   }
 
@@ -1790,7 +1796,7 @@ export function renderBoard(container: HTMLElement, payload: BoardPayload): void
       return;
     }
     if (lc.status !== "hot") {
-      show("cold", "is-cold", `This board is <b>${lc.status === "cold" ? "closed" : "archived"}</b>${lc.by ? ` by ${escapeHtml(lc.by)}` : ""}${lc.status === "archived" ? "; it stays read-only until someone reopens it" : ""}. Nothing can change until it is reopened.${canAdmin() ? ` <button type="button" class="bd-btn bd-btn--small bd-banner__reopen">Reopen</button>` : ""}`, () => {
+      show("cold", "is-cold", `This board is <b>${lc.status === "cold" ? "closed" : "archived"}</b>${lc.by ? ` by ${escapeHtml(nameOf(lc.by))}` : ""}${lc.status === "archived" ? "; it stays read-only until someone reopens it" : ""}. Nothing can change until it is reopened.${canAdmin() ? ` <button type="button" class="bd-btn bd-btn--small bd-banner__reopen">Reopen</button>` : ""}`, () => {
         banner.querySelector(".bd-banner__reopen")?.addEventListener("click", () => { void send([{ op: "lifecycle", status: "hot" }]); });
       });
       return;
@@ -1924,15 +1930,15 @@ export function renderBoard(container: HTMLElement, payload: BoardPayload): void
     const settingsBtn = container.querySelector<HTMLElement>(".bd-btn--settings");
     if (settingsBtn) {
       settingsBtn.classList.toggle("has-ask", !!pmAsk);
-      settingsBtn.title = pmAsk ? `${pmAsk.actor} asks to be the AI Project Manager. People and settings` : "People and settings";
+      settingsBtn.title = pmAsk ? `${nameOf(pmAsk.actor)} asks to be the AI Project Manager. People and settings` : "People and settings";
     }
     if (!el) return;
     const key = (pmAsk ? `pm:${pmAsk.id},` : "") + list.map((r) => `${r.id}:${r.v}`).join(",");
     if (el.dataset.key === key) return;
     el.dataset.key = key;
     el.hidden = !list.length && !pmAsk;
-    el.innerHTML = (pmAsk ? `<div class="bd-notice bd-notice--pm" role="status">${avatarHtml(pmAsk.actor, 14)}<span><b>${escapeHtml(pmAsk.actor)}</b> asks to be the AI Project Manager. Compare reference <b>${escapeHtml(pmAsk.id.slice(0, 8))}</b> with the one in its chat; the request lapses at ${escapeHtml(new Date(pmAsk.expiresAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }))}.</span><button type="button" class="bd-btn bd-btn--small bd-notice__pm">Review request</button></div>` : "")
-      + list.slice(-3).map((r) => `<div class="bd-notice" role="status">${avatarHtml(r.resolvedBy, 14)}<span><b>${escapeHtml(r.resolvedBy ?? "")}</b> answered your request${r.card ? ` on <span class="bd-req__card" data-card-open="${escapeHtml(r.card)}">${escapeHtml(r.card)}</span>` : ""}: ${richText(r.note ?? "done")}<span class="bd-notice__asked">You asked: ${escapeHtml(r.text.slice(0, 120))}${r.text.length > 120 ? "..." : ""}</span></span><button type="button" class="bd-notice__x" data-dismiss="${escapeHtml(r.id)}" aria-label="Dismiss this answer">×</button></div>`).join("")
+    el.innerHTML = (pmAsk ? `<div class="bd-notice bd-notice--pm" role="status">${avatarHtml(pmAsk.actor, 14)}<span><b>${escapeHtml(nameOf(pmAsk.actor))}</b> asks to be the AI Project Manager. Compare reference <b>${escapeHtml(pmAsk.id.slice(0, 8))}</b> with the one in its chat; the request lapses at ${escapeHtml(new Date(pmAsk.expiresAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }))}.</span><button type="button" class="bd-btn bd-btn--small bd-notice__pm">Review request</button></div>` : "")
+      + list.slice(-3).map((r) => `<div class="bd-notice" role="status">${avatarHtml(r.resolvedBy, 14)}<span><b>${escapeHtml(nameOf(r.resolvedBy ?? ""))}</b> answered your request${r.card ? ` on <span class="bd-req__card" data-card-open="${escapeHtml(r.card)}">${escapeHtml(r.card)}</span>` : ""}: ${richText(r.note ?? "done")}<span class="bd-notice__asked">You asked: ${escapeHtml(r.text.slice(0, 120))}${r.text.length > 120 ? "..." : ""}</span></span><button type="button" class="bd-notice__x" data-dismiss="${escapeHtml(r.id)}" aria-label="Dismiss this answer">×</button></div>`).join("")
       + (list.length > 1 ? `<div class="bd-notice bd-notice--more">${list.length > 3 ? `${list.length - 3} more answer(s) in Ask AI. ` : ""}<button type="button" class="bd-btn bd-btn--small bd-notice__all">Dismiss all</button></div>` : "");
     el.querySelectorAll<HTMLButtonElement>("[data-dismiss]").forEach((b) => b.addEventListener("click", () => dismissAnswers([b.dataset.dismiss!])));
     el.querySelector(".bd-notice__all")?.addEventListener("click", () => dismissAnswers(list.map((r) => r.id)));
@@ -2070,7 +2076,7 @@ export function renderBoard(container: HTMLElement, payload: BoardPayload): void
     const kept = restoreFields(drawerEl, drawerSaved);
     const open = ui.drawer?.kind === "card" ? state.cards[ui.drawer.id] : ui.drawer?.kind === "story" ? state.stories[ui.drawer.id] : undefined;
     if (open && kept && drawerSeenV >= 0 && open.v !== drawerSeenV && open.updatedBy !== actor) {
-      showToast(`${open.updatedBy} changed ${open.id} while you were editing. Your unsaved edits are kept; Save asks before it overwrites their change`);
+      showToast(`${nameOf(open.updatedBy)} changed ${open.id} while you were editing. Your unsaved edits are kept; Save asks before it overwrites their change`);
     }
     drawerSeenV = open ? open.v : -1;
     mountExplainers();
@@ -2104,6 +2110,7 @@ export function renderBoard(container: HTMLElement, payload: BoardPayload): void
         }));
       },
       avatar: (id, size, live = false) => avatarHtml(id, size, "", live),
+      name: nameOf,
       ago: relTime,
       unitName: (u) => UNIT_META[u]?.long ?? "points",
       send: (ops, opts) => send(ops, opts),
@@ -2283,12 +2290,12 @@ export function renderBoard(container: HTMLElement, payload: BoardPayload): void
   }
 
   function ownerHtml(card: Card): string {
-    if (card.owner) return `<span class="bd-owner" role="button" tabindex="0" aria-label="People on ${escapeHtml(card.id)}: owner ${escapeHtml(card.owner)}" data-people="${escapeHtml(card.id)}" title="Owner: ${escapeHtml(card.owner)}${card.collaborators?.length ? ` · collaborators: ${escapeHtml(card.collaborators.join(", "))}` : ""}${card.workers.length ? ` · working: ${escapeHtml(card.workers.join(", "))}` : ""}${card.viewers.length ? ` · viewers: ${escapeHtml(card.viewers.join(", "))}` : ""}">${avatarHtml(card.owner, 22, "", true)}${card.workers.filter((w) => w !== card.owner).length ? `<span class="bd-owner__more">+${card.workers.filter((w) => w !== card.owner).length}</span>` : ""}</span>`;
-    if (card.workers.length) return `<span class="bd-owner" role="button" tabindex="0" aria-label="People on ${escapeHtml(card.id)}: no owner, ${escapeHtml(card.workers.join(", "))} working" data-people="${escapeHtml(card.id)}" title="No owner; working: ${escapeHtml(card.workers.join(", "))}">${avatarHtml(card.workers[0], 22, "", true)}${card.workers.length > 1 ? `<span class="bd-owner__more">+${card.workers.length - 1}</span>` : ""}</span>`;
+    if (card.owner) return `<span class="bd-owner" role="button" tabindex="0" aria-label="People on ${escapeHtml(card.id)}: owner ${escapeHtml(nameOf(card.owner))}" data-people="${escapeHtml(card.id)}" title="Owner: ${escapeHtml(nameOf(card.owner))}${card.collaborators?.length ? ` · collaborators: ${escapeHtml(card.collaborators.map(nameOf).join(", "))}` : ""}${card.workers.length ? ` · working: ${escapeHtml(card.workers.map(nameOf).join(", "))}` : ""}${card.viewers.length ? ` · viewers: ${escapeHtml(card.viewers.map(nameOf).join(", "))}` : ""}">${avatarHtml(card.owner, 22, "", true)}${card.workers.filter((w) => w !== card.owner).length ? `<span class="bd-owner__more">+${card.workers.filter((w) => w !== card.owner).length}</span>` : ""}</span>`;
+    if (card.workers.length) return `<span class="bd-owner" role="button" tabindex="0" aria-label="People on ${escapeHtml(card.id)}: no owner, ${escapeHtml(card.workers.map(nameOf).join(", "))} working" data-people="${escapeHtml(card.id)}" title="No owner; working: ${escapeHtml(card.workers.map(nameOf).join(", "))}">${avatarHtml(card.workers[0], 22, "", true)}${card.workers.length > 1 ? `<span class="bd-owner__more">+${card.workers.length - 1}</span>` : ""}</span>`;
     // Nobody owns it: the slot hands it out (to the AI, to you, to someone).
     if (card.queued) {
-      const who = card.queued.for ?? "the AI";
-      return `<button type="button" class="bd-owner bd-owner--given" data-assign="${escapeHtml(card.id)}" aria-label="${escapeHtml(`${card.id} is given to ${who}. Change`)}" title="${escapeHtml(`Given to ${who} by ${card.queued.by}; it starts the next time it reads the board. Click to change`)}">${card.queued.for ? avatarHtml(card.queued.for, 22, "", true) : `<span class="bd-avatar bd-avatar--ai bd-avatar--any" aria-hidden="true">✦</span>`}</button>`;
+      const who = nameOf(card.queued.for ?? "the AI");
+      return `<button type="button" class="bd-owner bd-owner--given" data-assign="${escapeHtml(card.id)}" aria-label="${escapeHtml(`${card.id} is given to ${who}. Change`)}" title="${escapeHtml(`Given to ${who} by ${nameOf(card.queued.by)}; it starts the next time it reads the board. Click to change`)}">${card.queued.for ? avatarHtml(card.queued.for, 22, "", true) : `<span class="bd-avatar bd-avatar--ai bd-avatar--any" aria-hidden="true">✦</span>`}</button>`;
     }
     return `<button type="button" class="bd-owner bd-owner--none" data-assign="${escapeHtml(card.id)}" aria-label="${escapeHtml(`Nobody does ${card.id} yet: give it to the AI, take it, or assign it`)}" title="Nobody does this yet. Give it to the AI, take it, or assign it"></button>`;
   }
@@ -2309,10 +2316,10 @@ export function renderBoard(container: HTMLElement, payload: BoardPayload): void
   // Card layout follows Jira: title and owner avatar, label pills, state chips, subtasks, footer.
   function decisionSource(r: DecisionRecord): string {
     const confirmed = r.log?.find((e) => e.to === "confirmed");
-    if (confirmed) return `${r.kind === "ai" ? "Recorded by" : "Chosen by"} ${r.by}${r.kind === "ai" ? " (AI)" : ""}, confirmed by ${confirmed.by}`;
+    if (confirmed) return `${r.kind === "ai" ? "Recorded by" : "Chosen by"} ${r.kind === "ai" ? aiName(r.by) : r.by}, confirmed by ${confirmed.by}`;
     if (r.source === "human") return `Chosen by ${r.by} (human)`;
-    if (r.source === "reported") return `Reported by ${r.by} (AI)${r.maker ? `, who says ${r.maker} decided` : ""}; no person has confirmed it`;
-    return `Chosen by ${r.by} (AI) within its delegated work`;
+    if (r.source === "reported") return `Reported by ${aiName(r.by)}${r.maker ? `, who says ${r.maker} decided` : ""}; no person has confirmed it`;
+    return `Chosen by ${aiName(r.by)} within its delegated work`;
   }
 
   // The ticket's decisions and what they leave to align, shown above its technical history.
@@ -2411,28 +2418,28 @@ export function renderBoard(container: HTMLElement, payload: BoardPayload): void
     const aiReviewChip = ar?.status === "pending" ? (reviewOverdue(card) && f.inReview && !f.done
       ? `<span class="bd-chip bd-chip--aireview is-soon" title="${escapeHtml(`No AI review came within ${waitHours()} h of the hand-in. Read it, then approve it or send it back without one.`)}">no AI review after ${waitHours()} h</span>`
       : `<span class="bd-chip bd-chip--aireview" title="Waiting for an AI that did not work on it to pass it or send it back">${svg("sparkles", 11)} waiting for AI review</span>`)
-      : graded(card) && !f.done ? `<span class="bd-chip bd-chip--conf bd-chip--conf-${ar!.confidence}" title="${escapeHtml(`Reviewed by ${ar!.by ?? "an AI"}: ${ar!.confidence} confidence ${passMeans(card)}. ${adviceLong(ar)} ${sessionLong(ar!.session)}${(ar!.summary ?? ar!.note) ? ` ${ar!.summary ?? ar!.note}` : ""}`)}">${svg("check", 11)} AI reviewed · ${adviceShort(ar)}</span>`
-      : ar?.status === "passed" && !f.done ? `<span class="bd-chip bd-chip--ok" title="${escapeHtml(`AI review passed by ${ar.by ?? "an AI"}${(ar.summary ?? ar.note) ? `: ${ar.summary ?? ar.note}` : ""}`)}">${svg("check", 11)} AI reviewed</span>`
-      : ar?.status === "changes" && !st.waiting ? `<span class="bd-chip bd-chip--changes" title="${escapeHtml(`${stage ? "The AI review found problems" : "Sent back"} (${ar.by ?? "an AI"}): ${ar.summary ?? ar.note ?? ""}`)}">${stage ? "AI found problems" : "changes asked for"}</span>` : "";
+      : graded(card) && !f.done ? `<span class="bd-chip bd-chip--conf bd-chip--conf-${ar!.confidence}" title="${escapeHtml(`Reviewed by ${nameOf(ar!.by ?? "an AI")}: ${ar!.confidence} confidence ${passMeans(card)}. ${adviceLong(ar)} ${sessionLong(ar!.session)}${(ar!.summary ?? ar!.note) ? ` ${ar!.summary ?? ar!.note}` : ""}`)}">${svg("check", 11)} AI reviewed · ${adviceShort(ar)}</span>`
+      : ar?.status === "passed" && !f.done ? `<span class="bd-chip bd-chip--ok" title="${escapeHtml(`AI review passed by ${nameOf(ar.by ?? "an AI")}${(ar.summary ?? ar.note) ? `: ${ar.summary ?? ar.note}` : ""}`)}">${svg("check", 11)} AI reviewed</span>`
+      : ar?.status === "changes" && !st.waiting ? `<span class="bd-chip bd-chip--changes" title="${escapeHtml(`${stage ? "The AI review found problems" : "Sent back"} (${nameOf(ar.by ?? "an AI")}): ${ar.summary ?? ar.note ?? ""}`)}">${stage ? "AI found problems" : "changes asked for"}</span>` : "";
     const lastReview = card.reviews?.[card.reviews.length - 1];
     const humanChanges = working && !st.waiting && lastReview?.kind === "human" && lastReview.verdict === "changes"
-      ? `<span class="bd-chip bd-chip--changes" title="${escapeHtml(`Sent back by ${lastReview.by}: ${lastReview.note ?? ""}`)}">changes requested</span>` : "";
+      ? `<span class="bd-chip bd-chip--changes" title="${escapeHtml(`Sent back by ${nameOf(lastReview.by)}: ${lastReview.note ?? ""}`)}">changes requested</span>` : "";
     const chips = [
       card.flag ? `<span class="bd-chip bd-chip--flag" title="${escapeHtml(card.flag)}">${svg("flag", 11)} ${escapeHtml(card.flag.length > 40 ? card.flag.slice(0, 40) + "…" : card.flag)}</span>` : "",
-      card.decision && !f.done ? `<span class="bd-chip bd-chip--you" title="${escapeHtml(`${card.decision.by} asks: ${card.decision.ask}. No agent starts it until you answer: open it and answer, or give it to the AI.`)}">your call: ${escapeHtml(card.decision.ask.length > 44 ? card.decision.ask.slice(0, 44) + "…" : card.decision.ask)}</span>` : "",
+      card.decision && !f.done ? `<span class="bd-chip bd-chip--you" title="${escapeHtml(`${nameOf(card.decision.by)} asks: ${card.decision.ask}. No agent starts it until you answer: open it and answer, or give it to the AI.`)}">your call: ${escapeHtml(card.decision.ask.length > 44 ? card.decision.ask.slice(0, 44) + "…" : card.decision.ask)}</span>` : "",
       !f.done ? (() => {
         const why = settleReasons(card);
         if (!why.length) return "";
         const pending = alignmentOf(mState(), mCard(card)).pending.length > 0;
         return `<span class="bd-chip ${pending ? "bd-chip--you" : "bd-chip--changes"}" title="${escapeHtml(why.join(" "))}">${pending ? (canEdit() ? "decision to confirm" : "decision reported") : "needs alignment"}</span>`;
       })() : "",
-      card.resume && !f.done ? `<span class="bd-chip bd-chip--muted" title="${escapeHtml(`${card.resume.from}'s claim ran out ${relTime(card.resume.at, ctx.nowMs)}. Its work stays on the ticket, and the next agent continues it and keeps its approach.${card.resume.note ? ` Its last note: ${card.resume.note}` : ""}`)}">continues ${escapeHtml(card.resume.from)}'s work</span>` : "",
+      card.resume && !f.done ? `<span class="bd-chip bd-chip--muted" title="${escapeHtml(`${nameOf(card.resume.from)}'s claim ran out ${relTime(card.resume.at, ctx.nowMs)}. Its work stays on the ticket, and the next agent continues it and keeps its approach.${card.resume.note ? ` Its last note: ${card.resume.note}` : ""}`)}">continues ${escapeHtml(nameOf(card.resume.from))}'s work</span>` : "",
       f.blocked ? `<span class="bd-chip bd-chip--blocked" title="Blocked by ${escapeHtml((card.blockedBy ?? []).join(", "))}">blocked</span>` : "",
       card.queued && (card.owner || ctx.nowMs - Date.parse(card.queued.at) > 3_600_000) ? (() => {
         const queued = card.queued!;
         const waited = ctx.nowMs - Date.parse(queued.at);
         const stuck = waited > 3_600_000;
-        return `<span class="bd-chip bd-chip--queued ${stuck ? "is-soon" : ""}" title="Given ${queued.for ? `to ${escapeHtml(queued.for)}` : "to the AI"} by ${escapeHtml(queued.by)} ${relTime(queued.at, ctx.nowMs)}${stuck ? "; not started yet" : ""}${queued.for && card.owner && card.owner !== queued.for ? `; ${escapeHtml(card.owner)} stays the owner` : ""}">${svg("sparkles", 11)} ${queued.now ? `given to ${escapeHtml(queued.for ?? "the AI")}` : `next for the AI (#${q.indexOf(card.id) + 1})`}${stuck ? ` · not started after ${Math.floor(waited / 3_600_000)} h` : ""}</span>`;
+        return `<span class="bd-chip bd-chip--queued ${stuck ? "is-soon" : ""}" title="Given ${queued.for ? `to ${escapeHtml(nameOf(queued.for))}` : "to the AI"} by ${escapeHtml(nameOf(queued.by))} ${relTime(queued.at, ctx.nowMs)}${stuck ? "; not started yet" : ""}${queued.for && card.owner && card.owner !== queued.for ? `; ${escapeHtml(nameOf(card.owner))} stays the owner` : ""}">${svg("sparkles", 11)} ${queued.now ? `given to ${escapeHtml(nameOf(queued.for ?? "the AI"))}` : `next for the AI (#${q.indexOf(card.id) + 1})`}${stuck ? ` · not started after ${Math.floor(waited / 3_600_000)} h` : ""}</span>`;
       })() : "",
       asked ? `<span class="bd-chip bd-chip--ask" title="Has an open request for the AI">${svg("sparkles", 11)} asked the AI</span>` : "",
       aiReviewChip, humanChanges,
@@ -2440,33 +2447,33 @@ export function renderBoard(container: HTMLElement, payload: BoardPayload): void
         const ask = f.done || f.canceled ? null : lastAsk(card);
         if (!ask) return "";
         const s = seenOf(ask.key);
-        return s ? `<span class="bd-chip bd-chip--muted bd-chip--seen" title="${escapeHtml(`${s.by}'s board reply carried ${ask.what} at ${clock(Date.parse(s.at))}`)}">✓ seen ${clock(Date.parse(s.at))}</span>`
+        return s ? `<span class="bd-chip bd-chip--muted bd-chip--seen" title="${escapeHtml(`${nameOf(s.by)}'s board reply carried ${ask.what} at ${clock(Date.parse(s.at))}`)}">✓ seen ${clock(Date.parse(s.at))}</span>`
           : `<span class="bd-chip bd-chip--idle bd-chip--unseen" title="No agent has read the board since you left this. It reaches an agent the next time that agent reads the board; a chat with the board watcher on is woken to read it.">not seen yet</span>`;
       })(),
       card.autoAt && !f.done ? `<span class="bd-chip bd-chip--auto" title="${escapeHtml(`A trusted reviewer passed it with high confidence and advised only a quick look. Its owner may complete it now; otherwise the board completes it at ${clock(Date.parse(card.autoAt))}. Hold keeps it for your review.`)}">completes itself ${clock(Date.parse(card.autoAt))}</span>${canEdit() ? `<button type="button" class="bd-chip bd-chip--hold" data-hold="${escapeHtml(card.id)}" data-hold-on="1" title="Keep it for a human review">Hold</button>` : ""}` : "",
-      card.holdForHuman && !f.done && stage ? `<span class="bd-chip bd-chip--muted" title="${escapeHtml(`${card.holdForHuman.by} holds it for a human review`)}">held for review</span>${canEdit() ? `<button type="button" class="bd-chip bd-chip--hold" data-hold="${escapeHtml(card.id)}" data-hold-on="0" title="Let it complete under the pre-approved rule again">Release</button>` : ""}` : "",
-      f.done && card.autoCompleted ? `<span class="bd-chip bd-chip--muted" title="${escapeHtml(`Completed without a human review by ${card.autoCompleted.via === "board" ? "the board" : card.autoCompleted.by}, after ${card.autoCompleted.reviewer}'s review${card.autoCompleted.reversed ? "; reopened since, so that reviewer is no longer trusted" : ""}`)}">auto</span>` : "",
+      card.holdForHuman && !f.done && stage ? `<span class="bd-chip bd-chip--muted" title="${escapeHtml(`${nameOf(card.holdForHuman.by)} holds it for a human review`)}">held for review</span>${canEdit() ? `<button type="button" class="bd-chip bd-chip--hold" data-hold="${escapeHtml(card.id)}" data-hold-on="0" title="Let it complete under the pre-approved rule again">Release</button>` : ""}` : "",
+      f.done && card.autoCompleted ? `<span class="bd-chip bd-chip--muted" title="${escapeHtml(`Completed without a human review by ${card.autoCompleted.via === "board" ? "the board" : card.autoCompleted.by}, after ${nameOf(card.autoCompleted.reviewer)}'s review${card.autoCompleted.reversed ? "; reopened since, so that reviewer is no longer trusted" : ""}`)}">auto</span>` : "",
       st.waiting ? (() => {
         const w = st.waiting;
-        const who = w.to ? ` ${escapeHtml(w.to)} claims it again to continue.` : " A person continues it.";
+        const who = w.to ? ` ${escapeHtml(nameOf(w.to))} claims it again to continue.` : " A person continues it.";
         return w.kind === "returned"
-          ? `<span class="bd-chip bd-chip--changes" title="${escapeHtml(`${w.by} sent it back ${relTime(w.at, ctx.nowMs)}: ${w.reason}.`)}${who}">changes requested - waiting for pickup</span>`
-          : `<span class="bd-chip bd-chip--ended" title="${escapeHtml(`${w.from ?? w.to ?? "The holder"}'s claim ended ${relTime(w.at, ctx.nowMs)}: ${w.reason}. Its work stays on the ticket, in its column.`)}${who}">claim ended - work kept</span>`;
+          ? `<span class="bd-chip bd-chip--changes" title="${escapeHtml(`${nameOf(w.by)} sent it back ${relTime(w.at, ctx.nowMs)}: ${w.reason}.`)}${who}">changes requested - waiting for pickup</span>`
+          : `<span class="bd-chip bd-chip--ended" title="${escapeHtml(`${nameOf(w.from ?? w.to ?? "The holder")}'s claim ended ${relTime(w.at, ctx.nowMs)}: ${w.reason}. Its work stays on the ticket, in its column.`)}${who}">claim ended - work kept</span>`;
       })() : "",
       card.claim && working && !st.waiting ? (() => {
         const cl = card.claim;
         const ends = claimEnds(cl);
         const left = ends - ctx.nowMs;
-        return `<span class="bd-chip bd-chip--claim ${left < 3_600_000 ? "is-soon" : ""}" title="${escapeHtml(`${cl.by} claimed it ${relTime(cl.at, ctx.nowMs)} (attempt ${cl.attempt}). The claim ends ${clock(ends)}: ${cl.declared ? `at the time it declared (${clock(Date.parse(cl.deadline))})` : `${state.policy.claimSilenceHours} h after its last write (${relTime(cl.heartbeat, ctx.nowMs)})`}. If it runs out, the claim ends and the ticket stays where it is with ${cl.by}'s work on it, waiting to be claimed again.`)}">${svg("clock", 11)} ${escapeHtml(cl.by)} · ${leftShort(left)}</span>`;
+        return `<span class="bd-chip bd-chip--claim ${left < 3_600_000 ? "is-soon" : ""}" title="${escapeHtml(`${nameOf(cl.by)} claimed it ${relTime(cl.at, ctx.nowMs)} (attempt ${cl.attempt}). The claim ends ${clock(ends)}: ${cl.declared ? `at the time it declared (${clock(Date.parse(cl.deadline))})` : `${state.policy.claimSilenceHours} h after its last write (${relTime(cl.heartbeat, ctx.nowMs)})`}. If it runs out, the claim ends and the ticket stays where it is with ${nameOf(cl.by)}'s work on it, waiting to be claimed again.`)}">${svg("clock", 11)} ${escapeHtml(nameOf(cl.by))} · ${leftShort(left)}</span>`;
       })() : "",
       (() => {
         const e = card.expired?.[card.expired.length - 1];
         if (!e || card.claim || card.resume || st.waiting || ctx.nowMs - Date.parse(e.at) > DAY_MS) return "";
-        return `<span class="bd-chip bd-chip--ended" title="${escapeHtml(`${e.by}'s claim ended ${relTime(e.at, ctx.nowMs)}: ${e.reason}. ${e.kept ? "Its work stays on the ticket." : "What it changed was rolled back; see History."} See the board's comment.`)}">${escapeHtml(e.by)}'s claim ended${e.kept ? "" : ", rolled back"}</span>`;
+        return `<span class="bd-chip bd-chip--ended" title="${escapeHtml(`${nameOf(e.by)}'s claim ended ${relTime(e.at, ctx.nowMs)}: ${e.reason}. ${e.kept ? "Its work stays on the ticket." : "What it changed was rolled back; see History."} See the board's comment.`)}">${escapeHtml(nameOf(e.by))}'s claim ended${e.kept ? "" : ", rolled back"}</span>`;
       })(),
       working && !card.claim && !st.waiting && idleMs > IDLE_AFTER_MS ? `<span class="bd-chip bd-chip--idle" title="In progress, but nobody has touched it for ${Math.floor(idleMs / DAY_MS)} day(s)">idle ${Math.floor(idleMs / DAY_MS)}d</span>` : "",
       // Where the AI needs a go-ahead, the go-ahead is the exception worth showing.
-      needsApproval && card.aiApproved ? `<span class="bd-chip bd-chip--ok" title="${escapeHtml(`${card.aiApproved.by} said the AI may work on this`)}">AI may work on it</span>` : "",
+      needsApproval && card.aiApproved ? `<span class="bd-chip bd-chip--ok" title="${escapeHtml(`${nameOf(card.aiApproved.by)} said the AI may work on this`)}">AI may work on it</span>` : "",
       card.hiddenFromAi ? `<span class="bd-chip bd-chip--muted" title="Hidden from the AI">${svg("eye", 11)} hidden from AI</span>` : "",
       f.inReview && !f.done && canEdit() && !waitingPeer && !openAsk && safeToApprove(card) ? `<button type="button" class="bd-chip bd-chip--approve" data-approve="${escapeHtml(card.id)}" title="${escapeHtml(`The AI reviewer advises a quick look (${sessionShort(ar?.session)}). ${approveWords(doneColumn()).title}`)}">Approve ✓</button>` : "",
       card.due ? (() => {
@@ -2480,10 +2487,10 @@ export function renderBoard(container: HTMLElement, payload: BoardPayload): void
       !f.done && card.checks?.length ? (() => { const n = card.checks.filter((k) => k.evidence).length; const rej = card.checks.filter((k) => k.rejected && !k.evidence).length; if (!rej && (n === card.checks.length || (n === 0 && !f.inReview))) return ""; return `<span class="bd-chip ${rej ? "bd-chip--changes" : "bd-chip--muted"}" title="${n} of ${card.checks.length} acceptance checks proven with evidence${rej ? `; ${rej} proof${rej === 1 ? "" : "s"} rejected` : ""}">${rej ? "proof rejected" : `${n} of ${card.checks.length} proven`}</span>`; })() : "",
       evidence ? `<span class="bd-chip bd-chip--comments" title="${evidence} link(s) to evidence (props or notes)">${svg("link", 11)} ${evidence}</span>` : "",
       ...Object.values(state.rooms ?? {}).filter((rm) => rm.card === card.id).slice(0, 2).map((rm) => `<button type="button" class="bd-chip bd-chip--muted" data-room-open="${escapeHtml(rm.id)}" title="${escapeHtml(`${rm.id}: ${rm.title}`)}">room ${escapeHtml(rm.id)}</button>`),
-      card.comments?.length ? `<span class="bd-chip bd-chip--comments" title="${card.comments.length} comment(s), last by ${escapeHtml(card.comments[card.comments.length - 1].by)}">${svg("message", 11)} ${card.comments.length}</span>` : "",
+      card.comments?.length ? `<span class="bd-chip bd-chip--comments" title="${card.comments.length} comment(s), last by ${escapeHtml(nameOf(card.comments[card.comments.length - 1].by))}">${svg("message", 11)} ${card.comments.length}</span>` : "",
       aiQuestions().some((r) => r.card === card.id) ? `<span class="bd-chip bd-chip--ask" title="The AI is waiting for your answer">${svg("sparkles", 11)} asks you</span>` : "",
     ].filter(Boolean).join("");
-    const movedTitle = `${f.done ? "done" : "moved"} ${relTime(card.movedAt, ctx.nowMs)} by ${card.movedBy}`;
+    const movedTitle = `${f.done ? "done" : "moved"} ${relTime(card.movedAt, ctx.nowMs)} by ${nameOf(card.movedBy)}`;
     const dots = !f.done && !f.canceled && f.daysInColumn >= Math.max(2, Math.ceil(state.staleAfterDays / 2))
       ? `<span class="bd-dots ${f.daysInColumn > 4 ? "bd-dots--n" : ""} ${f.stale ? "bd-dots--stale" : ""}" title="${f.daysInColumn} day(s) in ${escapeHtml(colLabel(card.column))}">${f.daysInColumn <= 4 ? "●".repeat(f.daysInColumn) : `${f.daysInColumn}d`}</span>`
       : "";
@@ -2492,16 +2499,16 @@ export function renderBoard(container: HTMLElement, payload: BoardPayload): void
         <button type="button" class="bd-subs__toggle" data-expand="${escapeHtml(card.id)}">${expanded ? "▾" : "▸"} ${kids.length} subtask${kids.length === 1 ? "" : "s"} · ${kidsDone} done</button>
         <div class="bd-subs" ${expanded ? "" : "hidden"}>${kids.map((k) => subRowHtml(k, ctx)).join("")}</div>` : "";
     return `
-      <div class="${cls.join(" ")}" data-id="${escapeHtml(card.id)}" data-col="${escapeHtml(card.column)}" tabindex="0" aria-label="${escapeHtml(`${card.id}: ${card.title}. ${KIND_META[kind].label} in ${colLabel(card.column)}${card.priority && card.priority !== "none" ? `, ${prioLabel(card.priority)} priority` : ""}${card.owner ? `, owner ${card.owner}` : ""}${typeof card.estimate === "number" ? `, estimate ${fmtEstimate(card.estimate, state.estimateUnit)}` : ""}${card.due ? `, due ${card.due}` : ""}${f.late ? ", late" : ""}${f.blocked ? ", blocked" : ""}${card.flag ? ", flagged" : ""}${card.queued ? `, queued for ${card.queued.for ?? "the AI"}` : ""}${ar?.status === "pending" ? ", waiting for AI review" : ""}. Enter opens it, Shift F10 for actions, Alt and arrow keys move it`)}">
+      <div class="${cls.join(" ")}" data-id="${escapeHtml(card.id)}" data-col="${escapeHtml(card.column)}" tabindex="0" aria-label="${escapeHtml(`${card.id}: ${card.title}. ${KIND_META[kind].label} in ${colLabel(card.column)}${card.priority && card.priority !== "none" ? `, ${prioLabel(card.priority)} priority` : ""}${card.owner ? `, owner ${nameOf(card.owner)}` : ""}${typeof card.estimate === "number" ? `, estimate ${fmtEstimate(card.estimate, state.estimateUnit)}` : ""}${card.due ? `, due ${card.due}` : ""}${f.late ? ", late" : ""}${f.blocked ? ", blocked" : ""}${card.flag ? ", flagged" : ""}${card.queued ? `, queued for ${nameOf(card.queued.for ?? "the AI")}` : ""}${ar?.status === "pending" ? ", waiting for AI review" : ""}. Enter opens it, Shift F10 for actions, Alt and arrow keys move it`)}">
         ${card.parent && state.cards[card.parent] ? `<div class="bd-card__parent" title="Subtask of ${escapeHtml(state.cards[card.parent].title)}">sub of ${escapeHtml(card.parent)}</div>` : ""}
-        ${lock && !isMine(lock) ? `<span class="bd-lock" title="Being moved by ${escapeHtml(lock.actor)}">${escapeHtml(lock.actor)} is moving it</span>` : ""}
+        ${lock && !isMine(lock) ? `<span class="bd-lock" title="Being moved by ${escapeHtml(nameOf(lock.actor))}">${escapeHtml(nameOf(lock.actor))} is moving it</span>` : ""}
         <div class="bd-card__head">
           <div class="bd-card__title" title="Double-click to rename">${escapeHtml(card.title)}</div>
           ${ownerHtml(card)}
         </div>
         ${card.labels?.length ? `<div class="bd-card__labels">${card.labels.map((l) => `<span class="bd-label" style="${labelStyle(l)}">${escapeHtml(l)}</span>`).join("")}</div>` : ""}
-        ${st.now ? `<div class="bd-card__progress" title="${escapeHtml(`${st.now.by}, ${relTime(st.now.at, ctx.nowMs)}`)}">${avatarHtml(st.now.by, 14, "", true)}<b class="bd-card__progress-who">${escapeHtml(st.now.by)}</b><span>${escapeHtml(st.now.note)}</span><span class="bd-card__progress-when">${relTime(st.now.at, ctx.nowMs)}</span></div>` : working && st.earlier && !st.waiting ? `<div class="bd-card__progress bd-card__progress--earlier" title="${escapeHtml(`Written before the latest claim, return or review: ${st.earlier.by}, ${relTime(st.earlier.at, ctx.nowMs)}`)}"><b class="bd-card__progress-who">Earlier</b><span>${escapeHtml(st.earlier.note)}</span><span class="bd-card__progress-when">${escapeHtml(st.earlier.by)} · ${relTime(st.earlier.at, ctx.nowMs)}</span></div>` : ""}
-        ${(f.inReview || f.done) && card.recap && !(card.reviews ?? []).some((r) => r.verdict === "changes" && r.at >= card.recap!.at) ? `<p class="bd-card__recap" title="${escapeHtml(`${card.recap.by}: ${card.recap.found}`)}">${card.recap.result && RESULT_META[card.recap.result] ? `<span class="bd-outcome bd-outcome--sm bd-outcome--${RESULT_META[card.recap.result].tone}">${RESULT_META[card.recap.result].label}</span> ` : ""}${escapeHtml(card.recap.found)}</p>${f.inReview && !f.done ? cardShot(card) : ""}` : ""}
+        ${st.now ? `<div class="bd-card__progress" title="${escapeHtml(`${nameOf(st.now.by)}, ${relTime(st.now.at, ctx.nowMs)}`)}">${avatarHtml(st.now.by, 14, "", true)}<b class="bd-card__progress-who">${escapeHtml(nameOf(st.now.by))}</b><span>${escapeHtml(st.now.note)}</span><span class="bd-card__progress-when">${relTime(st.now.at, ctx.nowMs)}</span></div>` : working && st.earlier && !st.waiting ? `<div class="bd-card__progress bd-card__progress--earlier" title="${escapeHtml(`Written before the latest claim, return or review: ${nameOf(st.earlier.by)}, ${relTime(st.earlier.at, ctx.nowMs)}`)}"><b class="bd-card__progress-who">Earlier</b><span>${escapeHtml(st.earlier.note)}</span><span class="bd-card__progress-when">${escapeHtml(nameOf(st.earlier.by))} · ${relTime(st.earlier.at, ctx.nowMs)}</span></div>` : ""}
+        ${(f.inReview || f.done) && card.recap && !(card.reviews ?? []).some((r) => r.verdict === "changes" && r.at >= card.recap!.at) ? `<p class="bd-card__recap" title="${escapeHtml(`${nameOf(card.recap.by)}: ${card.recap.found}`)}">${card.recap.result && RESULT_META[card.recap.result] ? `<span class="bd-outcome bd-outcome--sm bd-outcome--${RESULT_META[card.recap.result].tone}">${RESULT_META[card.recap.result].label}</span> ` : ""}${escapeHtml(card.recap.found)}</p>${f.inReview && !f.done ? cardShot(card) : ""}` : ""}
         ${chips ? `<div class="bd-card__meta">${chips}</div>` : ""}
         ${subs}
         <div class="bd-card__foot">
@@ -2718,7 +2725,7 @@ export function renderBoard(container: HTMLElement, payload: BoardPayload): void
         <span class="bd-card__key" data-card-open="${escapeHtml(c.id)}">${escapeHtml(c.id)}</span>
         <span class="bd-dropped__title" data-card-open="${escapeHtml(c.id)}">${escapeHtml(c.title)}</span>
         <span class="bd-dropped__why">${why || `in ${escapeHtml(colLabel(c.column))}`}</span>
-        <span class="bd-feed__when">${escapeHtml(d?.by ?? c.movedBy)} · ${relTime(d?.at ?? c.movedAt, ctx.nowMs)}</span>
+        <span class="bd-feed__when">${escapeHtml(nameOf(d?.by ?? c.movedBy))} · ${relTime(d?.at ?? c.movedAt, ctx.nowMs)}</span>
         ${canEdit() ? `<button type="button" class="bd-btn bd-btn--small" data-bring-back="${escapeHtml(c.id)}">Bring back</button>` : ""}
       </div>`;
     }).join("");
@@ -2802,7 +2809,7 @@ export function renderBoard(container: HTMLElement, payload: BoardPayload): void
 
   function turnHtml(r: Room, t: RoomTurn): string {
     return `<div class="bd-turn ${t.kind === "human" ? "is-human" : ""}" id="${escapeHtml(`${r.id}-t${t.n}`)}" data-turn="${t.n}">
-      <div class="bd-turn__head"><span class="bd-card__key">#${t.n}</span>${avatarHtml(t.actor, 14)}<b>${escapeHtml(t.actor)}</b>${t.role ? `<span class="bd-turn__role">${escapeHtml(t.role)}</span>` : t.kind === "human" ? `<span class="bd-turn__role">person</span>` : ""}${t.re ? `<a href="#" class="bd-turn__re ${t.stance ? `is-${t.stance}` : ""}" data-turn-go="${t.re}">${t.stance ? STANCE_WORDS[t.stance] : "answers"} #${t.re}</a>` : ""}<span class="bd-feed__when">${relTime(t.at)}</span></div>
+      <div class="bd-turn__head"><span class="bd-card__key">#${t.n}</span>${avatarHtml(t.actor, 14)}<b>${escapeHtml(nameOf(t.actor))}</b>${t.role ? `<span class="bd-turn__role">${escapeHtml(t.role)}</span>` : t.kind === "human" ? `<span class="bd-turn__role">person</span>` : ""}${t.re ? `<a href="#" class="bd-turn__re ${t.stance ? `is-${t.stance}` : ""}" data-turn-go="${t.re}">${t.stance ? STANCE_WORDS[t.stance] : "answers"} #${t.re}</a>` : ""}<span class="bd-feed__when">${relTime(t.at)}</span></div>
       <div class="bd-turn__text">${richText(t.text)}</div>
     </div>`;
   }
@@ -2814,8 +2821,8 @@ export function renderBoard(container: HTMLElement, payload: BoardPayload): void
     const sameModel = models.length === r.participants.length && new Set(models).size === 1;
     const bySession = new Map<string, Set<string>>();
     for (const t of r.turns) if (t.sessionTag && t.kind === "ai") bySession.set(t.sessionTag, (bySession.get(t.sessionTag) ?? new Set<string>()).add(t.actor));
-    const shared = [...bySession.values()].filter((s) => s.size > 1).map((s) => [...s].join(", "));
-    const waiting = roomWaiting(r);
+    const shared = [...bySession.values()].filter((s) => s.size > 1).map((s) => [...s].map(aiName).join(", "));
+    const waiting = roomWaiting(r).map(aiName);
     const lastRound = Math.max(0, ...r.turns.map((t) => t.round));
     const rounds = Array.from({ length: lastRound }, (_, i) => i + 1).map((round) =>
       `<div class="bd-room__round">Round ${round}${round === 1 ? " · answered blind" : ""}</div>${r.turns.filter((t) => t.round === round).map((t) => turnHtml(r, t)).join("")}`).join("");
@@ -2829,10 +2836,10 @@ export function renderBoard(container: HTMLElement, payload: BoardPayload): void
         <button type="button" class="bd-btn bd-btn--small bd-room__back" data-room-back>‹ All rooms</button>
         <h2 class="bd-room__title">${escapeHtml(r.title)}</h2>
         ${r.title !== r.question ? `<p class="bd-room__q">${richText(r.question)}</p>` : ""}
-        <div class="bd-room__status"><span class="bd-roomrow__status bd-roomrow__status--${phase}">${escapeHtml(roomStatusText(r))}</span><span title="${escapeHtml(`At most ${r.limits.turns} agent turns`)}">${aiTurns} turn${aiTurns === 1 ? "" : "s"}</span><span>chair ${escapeHtml(r.chair)}</span>${r.card && state.cards[r.card] ? `<button type="button" class="bd-chip bd-chip--muted" data-card-open="${escapeHtml(r.card)}">${escapeHtml(r.card)}</button>` : ""}${waiting.length ? `<span>waiting for ${escapeHtml(waiting.join(", "))}</span>` : ""}</div>
-        <div class="bd-room__people">${r.participants.map((p) => `<span class="bd-room__person">${avatarHtml(p.actor, 18, "", true)}<b>${escapeHtml(p.actor)}</b><span>${escapeHtml(p.role)}</span>${p.model ? `<span class="bd-feed__when" title="Reported by the agent itself">${escapeHtml(p.model)}</span>` : ""}</span>`).join("")}</div>
+        <div class="bd-room__status"><span class="bd-roomrow__status bd-roomrow__status--${phase}">${escapeHtml(roomStatusText(r))}</span><span title="${escapeHtml(`At most ${r.limits.turns} agent turns`)}">${aiTurns} turn${aiTurns === 1 ? "" : "s"}</span><span>chair ${escapeHtml(nameOf(r.chair))}</span>${r.card && state.cards[r.card] ? `<button type="button" class="bd-chip bd-chip--muted" data-card-open="${escapeHtml(r.card)}">${escapeHtml(r.card)}</button>` : ""}${waiting.length ? `<span>waiting for ${escapeHtml(waiting.join(", "))}</span>` : ""}</div>
+        <div class="bd-room__people">${r.participants.map((p) => `<span class="bd-room__person">${avatarHtml(p.actor, 18, "", true)}<b>${escapeHtml(aiName(p.actor))}</b><span>${escapeHtml(p.role)}</span>${p.model ? `<span class="bd-feed__when" title="Reported by the agent itself">${escapeHtml(p.model)}</span>` : ""}</span>`).join("")}</div>
         ${!s ? noteHtml : ""}
-        ${s ? `<div class="bd-room__syn"><div class="bd-side__section">Conclusion</div>${list("Agreed", s.agree)}${list("Still disagree", s.disagree)}${list("Outlier ideas", s.outliers)}${s.text ? `<p>${richText(s.text)}</p>` : ""}${noteHtml}<div class="bd-feed__when">${escapeHtml(s.by)} · ${relTime(s.at)}${s.cites.length ? ` · rests on ${s.cites.map((n) => `<a href="#" data-turn-go="${n}">#${n}</a>`).join(", ")}` : ""}</div></div>` : ""}
+        ${s ? `<div class="bd-room__syn"><div class="bd-side__section">Conclusion</div>${list("Agreed", s.agree)}${list("Still disagree", s.disagree)}${list("Outlier ideas", s.outliers)}${s.text ? `<p>${richText(s.text)}</p>` : ""}${noteHtml}<div class="bd-feed__when">${escapeHtml(nameOf(s.by))} · ${relTime(s.at)}${s.cites.length ? ` · rests on ${s.cites.map((n) => `<a href="#" data-turn-go="${n}">#${n}</a>`).join(", ")}` : ""}</div></div>` : ""}
         <div class="bd-room__turns">${rounds || `<div class="bd-empty">No turns yet. Each agent first answers on its own.</div>`}</div>
         ${canPost ? `<div class="bd-room__compose">
           <textarea class="bd-comment__new bd-room__text" rows="2" maxlength="4000" placeholder="Steer the room: add a fact, ask a question, correct a turn. Ctrl+Enter posts" aria-label="Post in this room"></textarea>
@@ -2893,7 +2900,7 @@ export function renderBoard(container: HTMLElement, payload: BoardPayload): void
     fresh(mainEl.querySelector<HTMLTextAreaElement>(".bd-room__text"))?.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void postTurn(); } });
     mainEl.querySelector(".bd-room__advance")?.addEventListener("click", async (e) => {
       const waiting = roomWaiting(sel);
-      if (waiting.length && !(await askConfirm(e.currentTarget as HTMLElement, `End round ${sel.round} without ${waiting.join(", ")}?`, "End round"))) return;
+      if (waiting.length && !(await askConfirm(e.currentTarget as HTMLElement, `End round ${sel.round} without ${waiting.map(aiName).join(", ")}?`, "End round"))) return;
       void send([{ op: "room_advance", room: sel.id }]);
     });
     mainEl.querySelector(".bd-room__close")?.addEventListener("click", (e) => closeRoomPop(sel, e.currentTarget as HTMLElement));
@@ -2906,7 +2913,7 @@ export function renderBoard(container: HTMLElement, payload: BoardPayload): void
       <div class="bd-pop__title">Open a room${card ? ` on <b>${escapeHtml(card.id)}</b>` : ""}</div>
       <textarea class="bd-proof__text bd-roomform__q" rows="2" maxlength="1000" placeholder="The one question the room answers" aria-label="Question">${card ? escapeHtml(card.title) : ""}</textarea>
       <textarea class="bd-proof__text bd-roomform__p" rows="4" placeholder="One agent per line: actor id, role, model&#10;e.g. claude-a, systems thinker, claude-opus&#10;gpt-b, contrarian, gpt-5" aria-label="Participants, one per line: actor id, role, model"></textarea>
-      ${agents.length ? `<div class="bd-roomform__agents"><span class="bd-pop__hint">Agents on this board:</span>${agents.map((a) => `<button type="button" class="bd-chip bd-chip--muted" data-agent="${escapeHtml(a.id)}">${escapeHtml(a.id)}</button>`).join("")}</div>` : ""}
+      ${agents.length ? `<div class="bd-roomform__agents"><span class="bd-pop__hint">Agents on this board:</span>${agents.map((a) => `<button type="button" class="bd-chip bd-chip--muted" data-agent="${escapeHtml(a.id)}">${escapeHtml(nameOf(a.id))}</button>`).join("")}</div>` : ""}
       <div class="bd-pop__actions"><button type="button" class="bd-btn bd-btn--primary bd-roomform__go">Open room</button><span class="bd-pop__hint">2 to 5 agents with different roles; 3 rounds, the first one blind; you write the conclusion.</span></div>`,
       (p, close) => {
         const q = p.querySelector<HTMLTextAreaElement>(".bd-roomform__q")!;
@@ -2919,7 +2926,7 @@ export function renderBoard(container: HTMLElement, payload: BoardPayload): void
         p.querySelector(".bd-roomform__go")!.addEventListener("click", async () => {
           const question = q.value.trim();
           if (!question) { q.focus(); return; }
-          const participants = who.value.split("\n").map((l) => l.split(",").map((x) => x.trim())).filter((x) => x[0]).map(([id, role, model]) => ({ actor: id, role: role ?? "", ...(model ? { model } : {}) }));
+          const participants = who.value.split("\n").map((l) => l.split(",").map((x) => x.trim())).filter((x) => x[0]).map(([id, role, model]) => ({ actor: actorNamed(state.actors, id), role: role ?? "", ...(model ? { model } : {}) }));
           const res = await send([{ op: "room_open", question, ...(cardId ? { card: cardId } : {}), participants }]);
           if (!res.ok) return;
           close();
@@ -3007,7 +3014,8 @@ export function renderBoard(container: HTMLElement, payload: BoardPayload): void
 
   let insightsKey = "";
   function destroyCharts() {
-    mainEl.querySelectorAll("canvas").forEach((c) => Chart.getChart(c)?.destroy());
+    // Decision charts outlive a redraw; mountExplainers tears them down.
+    mainEl.querySelectorAll("canvas").forEach((c) => { if (!c.closest(".bd-explain__mount")) Chart.getChart(c)?.destroy(); });
     insightsKey = "";
   }
   function renderInsightsView() {
@@ -3085,7 +3093,7 @@ export function renderBoard(container: HTMLElement, payload: BoardPayload): void
     ];
     const series = buckets.map((b) => ({ label: b.label, color: b.color, data: people.map((p) => cards.filter((c) => (c.owner ?? "unowned") === p && b.test(c)).length) })).filter((d) => d.data.some((n) => n > 0));
     render("assignees", "bar", {
-      title: "Work by owner", labels: people,
+      title: "Work by owner", labels: people.map(nameOf),
       datasets: series.map(({ label, data }) => ({ label, data })),
       options: { stacked: true, colors: series.map((s) => s.color) },
     });
@@ -3304,17 +3312,17 @@ export function renderBoard(container: HTMLElement, payload: BoardPayload): void
 
   function askPath(d: CardAsk, nowMs: number): string {
     const steps: PathStep[] = [
-      { step: "work", label: "Asked", text: `${d.by} · ${relTime(d.at, nowMs)}`, state: "past" },
+      { step: "work", label: "Asked", text: `${nameOf(d.by)} · ${relTime(d.at, nowMs)}`, state: "past" },
       { step: "wait", label: "Your call", text: canEdit() ? "Waiting for your answer" : "Waiting for a person to answer", state: "current" },
-      { step: "done", label: "Recorded", text: `Then it goes back to ${d.by}`, state: "next" },
+      { step: "done", label: "Recorded", text: `Then it goes back to ${nameOf(d.by)}`, state: "next" },
     ];
     return pathHtml(askHost, steps);
   }
   function savedPath(by: string): string {
     return pathHtml(askHost, [
-      { step: "work", label: "Asked", text: by, state: "past" },
+      { step: "work", label: "Asked", text: nameOf(by), state: "past" },
       { step: "wait", label: "Your call", text: "Answered by you", state: "past" },
-      { step: "done", label: "Recorded", text: `Saved; ${by} reads it next`, state: "current" },
+      { step: "done", label: "Recorded", text: `Saved; ${nameOf(by)} reads it next`, state: "current" },
     ]);
   }
 
@@ -3335,7 +3343,7 @@ export function renderBoard(container: HTMLElement, payload: BoardPayload): void
     const key = `q:${card.id}`;
     const n = decisionCount();
     const heading = scope === "drawer"
-      ? `<div class="bd-decide__h">${svg("sparkles", 12)} Your call <span class="bd-feed__when">${escapeHtml(d.by)} asks · ${relTime(d.at, nowMs)}</span>${n > 1 ? `<button type="button" class="bd-btn bd-btn--small bd-decide__inbox" data-card="${escapeHtml(card.id)}">All decisions (${n})</button>` : ""}</div>`
+      ? `<div class="bd-decide__h">${svg("sparkles", 12)} Your call <span class="bd-feed__when">${escapeHtml(nameOf(d.by))} asks · ${relTime(d.at, nowMs)}</span>${n > 1 ? `<button type="button" class="bd-btn bd-btn--small bd-decide__inbox" data-card="${escapeHtml(card.id)}">All decisions (${n})</button>` : ""}</div>`
       : undefined;
     const blocked = askBlocked();
     return askFormHtml(askHost, {
@@ -3355,7 +3363,7 @@ export function renderBoard(container: HTMLElement, payload: BoardPayload): void
       const rec = answerRecord(id);
       const who = rec && rec.by !== actor ? rec.by : "";
       addDone({ key: `t:${id}:${Date.now()}`, tone: "taken", card: state.cards[id] ? id : undefined, fresh: true,
-        text: who ? `${who} answered the question on ${id} before you saved. Your answer was not saved.` : `The question on ${id} was answered or withdrawn before you saved. Your answer was not saved.` });
+        text: who ? `${nameOf(who)} answered the question on ${id} before you saved. Your answer was not saved.` : `The question on ${id} was answered or withdrawn before you saved. Your answer was not saved.` });
     }
   }
   function addDone(e: DoneEntry) {
@@ -3427,7 +3435,7 @@ export function renderBoard(container: HTMLElement, payload: BoardPayload): void
       const view = replaceView(d)!;
       const consent = sec.querySelector<HTMLInputElement>(".bd-decide__consent");
       if (view.missing.length) {
-        setAskStatus(key, { state: "error", text: `${view.missing.join(", ")} changed, so this replacement no longer applies. Nothing was saved. Ask ${d.by} to revise it.` });
+        setAskStatus(key, { state: "error", text: `${view.missing.join(", ")} changed, so this replacement no longer applies. Nothing was saved. Ask ${nameOf(d.by)} to revise it.` });
         return;
       }
       if (!consent?.checked) {
@@ -3465,7 +3473,7 @@ export function renderBoard(container: HTMLElement, payload: BoardPayload): void
       ui.askStatus.delete(key);
       const rec = answerRecord(id);
       addDone({ key: `s:${id}:${Date.now()}`, tone: "saved", card: id, path: d.showStatusPath === false ? undefined : savedPath(d.by), fresh: true, text: `Saved on ${id}: ${rec?.text ?? text}${rec?.replaces?.length ? ` (replaces ${rec.replaces.join(", ")})` : ""}` });
-      showToast(`Answer sent to ${d.by}`);
+      showToast(`Answer sent to ${nameOf(d.by)}`);
       if (inMain) ui.dcFocus = next ?? "";
       renderAll();
       if (inMain) focusDecisions();
@@ -3575,7 +3583,7 @@ export function renderBoard(container: HTMLElement, payload: BoardPayload): void
     const nowMs = Date.now();
     const blocked = askBlocked();
     const canAct = !blocked;
-    const metaHtml = (by: string, at: string, card?: string) => `${avatarHtml(by, 18)}<span>${escapeHtml(by)} asks · ${relTime(at, nowMs)}</span>${card && state.cards[card] ? `<span class="bd-req__card" data-card-open="${escapeHtml(card)}" title="Open the ticket">${escapeHtml(card)} · ${escapeHtml(state.cards[card].title)}</span>` : ""}`;
+    const metaHtml = (by: string, at: string, card?: string) => `${avatarHtml(by, 18)}<span>${escapeHtml(nameOf(by))} asks · ${relTime(at, nowMs)}</span>${card && state.cards[card] ? `<span class="bd-req__card" data-card-open="${escapeHtml(card)}" title="Open the ticket">${escapeHtml(card)} · ${escapeHtml(state.cards[card].title)}</span>` : ""}`;
     const items: InboxItem[] = [];
     for (const c of askCards()) {
       items.push({ key: `q:${c.id}`, kind: c.dropAsk ? "drop" : "question", title: richText(c.decision.ask), meta: metaHtml(c.decision.by, c.decision.at, c.id), body: askForm(c, "main", nowMs) });
@@ -3652,12 +3660,12 @@ export function renderBoard(container: HTMLElement, payload: BoardPayload): void
         </div>
         ${canEdit() ? `<button class="bd-btn bd-btn--small" type="button" data-answer="${escapeHtml(r.id)}">Answer</button>` : ""}
       </div>`).join("");
-    const queueRows = q.map((id, i) => { const c = state.cards[id]; return `<div class="bd-side__item" data-card-open="${escapeHtml(id)}"><span class="bd-sub__key">#${i + 1}</span>${priorityIcon(c.priority, 12)}<span>${escapeHtml(c.title)}${c.queued?.for ? ` <em>for ${escapeHtml(c.queued.for)}</em>` : ""}</span><span class="bd-feed__when">${escapeHtml(c.queued?.by ?? "")}</span></div>`; }).join("");
+    const queueRows = q.map((id, i) => { const c = state.cards[id]; return `<div class="bd-side__item" data-card-open="${escapeHtml(id)}"><span class="bd-sub__key">#${i + 1}</span>${priorityIcon(c.priority, 12)}<span>${escapeHtml(c.title)}${c.queued?.for ? ` <em>for ${escapeHtml(nameOf(c.queued.for))}</em>` : ""}</span><span class="bd-feed__when">${escapeHtml(nameOf(c.queued?.by ?? ""))}</span></div>`; }).join("");
     const history = feedHistory();
     const rows = history.slice(0, ui.feedShown).map((a) => `
       <div class="bd-feed__row ${a.actor === actor ? "is-me" : ""}">
         ${avatarHtml(a.actor, 18)}
-        <span class="bd-feed__what"><span class="bd-feed__who">${escapeHtml(a.actor)}</span> ${describe(a, true)}</span>
+        <span class="bd-feed__what"><span class="bd-feed__who">${escapeHtml(nameOf(a.actor))}</span> ${describe(a, true)}</span>
         <span class="bd-feed__when" title="v${a.v} · ${escapeHtml(new Date(a.ts).toLocaleString())}">${nowMs - Date.parse(a.ts) > 7 * DAY_MS ? fmtDate(ymdOf(a.ts)) : relTime(a.ts, nowMs)}</span>
       </div>`).join("");
     const olderLeft = history.length > ui.feedShown || olderOnServer();
@@ -3811,7 +3819,7 @@ export function renderBoard(container: HTMLElement, payload: BoardPayload): void
     const history = card.checkArchive ?? [];
     if (!history.length) return "";
     const shown = ui.earlierChecks.has(card.id);
-    return `<div class="bd-checkhistory"><button type="button" class="bd-btn bd-btn--small" data-check-history aria-expanded="${shown}">${shown ? "Hide earlier check versions" : `Show earlier check versions (${history.length})`}</button>${shown ? `<div class="bd-decision__earlier">${history.map((k) => `<section class="bd-checkedit__row" data-check-version="${escapeHtml(k.id)}@${k.revision ?? 1}"><div class="bd-checkedit__meta">${escapeHtml(k.id)} · version ${k.revision ?? 1} · ${(card.checks ?? []).some((c) => c.id === k.id) ? "Earlier requirement" : "Removed check"}</div><div>${escapeHtml(k.text)}</div>${k.evidence ? `<div class="bd-check__ev">Earlier proof: ${richText(k.evidence.text)} <span class="bd-feed__when">${escapeHtml(k.evidence.by)} · ${relTime(k.evidence.at, Date.now())}</span></div>` : k.unproven ? `<div class="bd-check__ev">Not proven: ${richText(k.unproven.reason)}</div>` : `<div class="bd-pop__hint">No proof recorded for this version</div>`}${checkShots(k, undefined)}${lookHtml(k, Date.now())}${k.rejected ? `<div class="bd-check__rej">${escapeHtml(k.rejected.by)} rejected: ${richText(k.rejected.reason)}</div>` : ""}<div class="bd-pop__hint">${k.ended.why === "retired" ? "Removed" : k.ended.why === "rollback" ? "Rolled back" : "Revised"} by ${escapeHtml(k.ended.by)} · ${relTime(k.ended.at, Date.now())}</div></section>`).join("")}</div>` : ""}</div>`;
+    return `<div class="bd-checkhistory"><button type="button" class="bd-btn bd-btn--small" data-check-history aria-expanded="${shown}">${shown ? "Hide earlier check versions" : `Show earlier check versions (${history.length})`}</button>${shown ? `<div class="bd-decision__earlier">${history.map((k) => `<section class="bd-checkedit__row" data-check-version="${escapeHtml(k.id)}@${k.revision ?? 1}"><div class="bd-checkedit__meta">${escapeHtml(k.id)} · version ${k.revision ?? 1} · ${(card.checks ?? []).some((c) => c.id === k.id) ? "Earlier requirement" : "Removed check"}</div><div>${escapeHtml(k.text)}</div>${k.evidence ? `<div class="bd-check__ev">Earlier proof: ${richText(k.evidence.text)} <span class="bd-feed__when">${escapeHtml(nameOf(k.evidence.by))} · ${relTime(k.evidence.at, Date.now())}</span></div>` : k.unproven ? `<div class="bd-check__ev">Not proven: ${richText(k.unproven.reason)}</div>` : `<div class="bd-pop__hint">No proof recorded for this version</div>`}${checkShots(k, undefined)}${lookHtml(k, Date.now())}${k.rejected ? `<div class="bd-check__rej">${escapeHtml(nameOf(k.rejected.by))} rejected: ${richText(k.rejected.reason)}</div>` : ""}<div class="bd-pop__hint">${k.ended.why === "retired" ? "Removed" : k.ended.why === "rollback" ? "Rolled back" : "Revised"} by ${escapeHtml(nameOf(k.ended.by))} · ${relTime(k.ended.at, Date.now())}</div></section>`).join("")}</div>` : ""}</div>`;
   }
 
   // The ticket as a document: what it is, what was done, and the proof, without the form around it.
@@ -3841,10 +3849,10 @@ export function renderBoard(container: HTMLElement, payload: BoardPayload): void
           ${typeof card.estimate === "number" ? chip("estimate", escapeHtml(fmtEstimate(card.estimate, state.estimateUnit)), "Estimate") : ""}
           ${card.due ? chip("due", `due ${escapeHtml(fmtDate(card.due))}`, "Due date") : ""}
           ${card.story ? chip("story", escapeHtml(card.story), state.stories[card.story]?.title ?? "Story") : ""}
-          <button type="button" class="bd-doc__chip" data-people="${escapeHtml(card.id)}" title="Owner, collaborators, active workers and followers">${card.owner ? `${avatarHtml(card.owner, 14, "", true)} ${escapeHtml(card.owner)}` : "no owner"}</button>
+          <button type="button" class="bd-doc__chip" data-people="${escapeHtml(card.id)}" title="Owner, collaborators, active workers and followers">${card.owner ? `${avatarHtml(card.owner, 14, "", true)} ${escapeHtml(nameOf(card.owner))}` : "no owner"}</button>
           ${(card.labels ?? []).map((l) => `<span class="bd-label" style="${labelStyle(l)}">${escapeHtml(l)}</span>`).join("")}
         </div>
-        ${card.collaborators?.length ? `<div class="bd-form__people"><span>Collaborators: ${escapeHtml(card.collaborators.join(", "))}</span><span>Currently working: ${card.workers.length ? escapeHtml(card.workers.join(", ")) : "nobody"}</span></div>` : ""}
+        ${card.collaborators?.length ? `<div class="bd-form__people"><span>Collaborators: ${escapeHtml(card.collaborators.map(nameOf).join(", "))}</span><span>Currently working: ${card.workers.length ? escapeHtml(card.workers.map(nameOf).join(", ")) : "nobody"}</span></div>` : ""}
         ${extra.decisionTop}
         ${extra.progressLine}
         ${recapHtml}
@@ -3853,7 +3861,7 @@ export function renderBoard(container: HTMLElement, payload: BoardPayload): void
         <h3 class="bd-doc__h">Done when${checks.length ? ` <span class="bd-doc__count ${proven === checks.length ? "is-ok" : ""}">${proven} of ${checks.length} proven</span>` : ""}${hasTech ? `<button type="button" class="bd-doc__techbtn" data-tech aria-expanded="${ui.showTech}">${ui.showTech ? "Hide" : "Show"} technical detail</button>` : ""}</h3>
         ${checks.length ? `<ul class="bd-checks">${checks.map((k) => `<li class="bd-check ${k.evidence ? "is-proven" : ""} ${k.rejected && !k.evidence ? "is-rejected" : ""} ${k.unproven && !k.evidence ? "is-unproven" : ""}">${editable
           ? `<button type="button" class="bd-check__mark" data-check="${escapeHtml(k.id)}" title="${k.evidence ? "Not convinced? Reject this proof and say why" : "Prove it yourself"}" aria-label="${escapeHtml(k.evidence ? `Reject the proof for ${k.id}` : `Prove ${k.id} yourself`)}">${k.evidence ? "✓" : k.unproven ? "!" : "○"}</button>`
-          : `<span class="bd-check__mark" aria-hidden="true">${k.evidence ? "✓" : k.unproven ? "!" : "○"}</span>`}<div><div class="bd-check__text">${escapeHtml(k.text)}<span class="bd-check__revision">${escapeHtml(k.id)} · version ${k.revision ?? 1}${k.evidence ? " · Proven" : " · Needs proof"}</span><span class="bd-sr">${k.evidence ? " (proven)" : k.unproven ? " (could not be proven)" : " (not proven yet)"}</span>${editable ? `<button type="button" class="bd-check__pic ${k.picture ? "is-on" : ""}" data-pic="${escapeHtml(k.id)}" aria-pressed="${!!k.picture}" title="${k.picture ? "A picture is asked for: the agent attaches one when it can. Click to stop asking" : "Ask the agent for a picture of this check"}" aria-label="${escapeHtml(`Ask for a picture: ${k.text}`)}">${svg("photo", 12)}</button>` : k.picture ? `<span class="bd-check__pic is-on" title="A picture is asked for">${svg("photo", 12)}</span>` : ""}</div>${checkShots(k, heroFile)}${k.evidence ? `<div class="bd-check__ev bd-tech">${richText(k.evidence.text)} <span class="bd-feed__when">${escapeHtml(k.evidence.by)} · ${relTime(k.evidence.at, nowMs)}</span></div>` : ""}${notSeenHtml(k, nowMs)}${lookHtml(k, nowMs)}${k.rejected && !k.evidence ? `<div class="bd-check__rej">${escapeHtml(k.rejected.by)} rejected the proof: ${richText(k.rejected.reason)} <span class="bd-feed__when">it said: ${escapeHtml(k.rejected.was.slice(0, 160))} · ${escapeHtml(actorKindOf(k.rejected.by) === "ai" ? relTime(k.rejected.at, nowMs) : seenText(`reject:${card.id}:${k.id}:${k.rejected.at}`))}</span></div>` : ""}</div></li>`).join("")}</ul>`
+          : `<span class="bd-check__mark" aria-hidden="true">${k.evidence ? "✓" : k.unproven ? "!" : "○"}</span>`}<div><div class="bd-check__text">${escapeHtml(k.text)}<span class="bd-check__revision">${escapeHtml(k.id)} · version ${k.revision ?? 1}${k.evidence ? " · Proven" : " · Needs proof"}</span><span class="bd-sr">${k.evidence ? " (proven)" : k.unproven ? " (could not be proven)" : " (not proven yet)"}</span>${editable ? `<button type="button" class="bd-check__pic ${k.picture ? "is-on" : ""}" data-pic="${escapeHtml(k.id)}" aria-pressed="${!!k.picture}" title="${k.picture ? "A picture is asked for: the agent attaches one when it can. Click to stop asking" : "Ask the agent for a picture of this check"}" aria-label="${escapeHtml(`Ask for a picture: ${k.text}`)}">${svg("photo", 12)}</button>` : k.picture ? `<span class="bd-check__pic is-on" title="A picture is asked for">${svg("photo", 12)}</span>` : ""}</div>${checkShots(k, heroFile)}${k.evidence ? `<div class="bd-check__ev bd-tech">${richText(k.evidence.text)} <span class="bd-feed__when">${escapeHtml(nameOf(k.evidence.by))} · ${relTime(k.evidence.at, nowMs)}</span></div>` : ""}${notSeenHtml(k, nowMs)}${lookHtml(k, nowMs)}${k.rejected && !k.evidence ? `<div class="bd-check__rej">${escapeHtml(nameOf(k.rejected.by))} rejected the proof: ${richText(k.rejected.reason)} <span class="bd-feed__when">it said: ${escapeHtml(k.rejected.was.slice(0, 160))} · ${escapeHtml(actorKindOf(k.rejected.by) === "ai" ? relTime(k.rejected.at, nowMs) : seenText(`reject:${card.id}:${k.id}:${k.rejected.at}`))}</span></div>` : ""}</div></li>`).join("")}</ul>`
           : `<p class="bd-doc__empty">No acceptance checks yet${editable ? ". Choose Edit, then Add a check for each observable requirement" : ""}.</p>`}
         ${checkHistoryHtml(card)}
         ${folded && (asked || altHtml) ? `<details class="bd-doc__asked"><summary>What was asked</summary>${asked}${altHtml}</details>` : altHtml}
@@ -3876,11 +3884,12 @@ export function renderBoard(container: HTMLElement, payload: BoardPayload): void
     const fieldName = (f: string) => f.startsWith("section:") ? SECTION_LABELS[f.slice(8) as SectionKey] ?? f : f.startsWith("status:") ? `${SECTION_LABELS[f.slice(7) as SectionKey] ?? f} status` : f === "column" ? "column" : f;
     const changeRows = (card.changes ?? []).slice().reverse().slice(0, 40).map((ch, i) => {
       const isText = ch.field.startsWith("section:") || ch.field === "notes" || ch.field === "title";
+      const value = (x?: string) => ch.field === "owner" ? nameOf(x ?? "none") : x ?? "none";
       const what = ch.field === "created" ? `created in ${escapeHtml(ch.to ?? "")}`
         : isText ? `changed ${escapeHtml(fieldName(ch.field))}${ch.from ? `<div class="bd-hist__old">was: ${escapeHtml(ch.from.slice(0, 280))}${ch.from.length > 280 ? "..." : ""}</div>` : ""}`
         // Values stored as "[object Object]" are lost: say only what changed.
         : [ch.from, ch.to].some((x) => x?.includes("[object Object]")) ? `changed ${escapeHtml(fieldName(ch.field))}`
-        : `${escapeHtml(fieldName(ch.field))}: ${escapeHtml(ch.from ?? "none")} → ${escapeHtml(ch.to ?? "none")}`;
+        : `${escapeHtml(fieldName(ch.field))}: ${escapeHtml(value(ch.from))} → ${escapeHtml(value(ch.to))}`;
       // Texts truncated at 200, 2000 or 100000 characters plus "..." cannot be restored.
       const cut = !!ch.from && ch.from.endsWith("...") && [203, 2003, 100_003].includes(ch.from.length);
       const current = ch.field.startsWith("section:") ? card.sections[ch.field.slice(8) as SectionKey]?.text : ch.field === "notes" ? card.notes ?? "" : undefined;
@@ -3896,13 +3905,13 @@ export function renderBoard(container: HTMLElement, payload: BoardPayload): void
     const kindOpts = KINDS.map((k) => opt(k, KIND_META[k].label, card.kind ?? "task")).join("");
     const words = SECTION_KEYS.reduce((n, k) => n + wordCount(card.sections[k]?.text), 0);
     const editing = editable && ui.drawerEdit;
-    const stamp = `<span class="bd-form__stamp">${avatarHtml(card.createdBy, 14)} created ${relTime(card.createdAt, ctx.nowMs)} · ${avatarHtml(card.updatedBy, 14)} updated ${relTime(card.updatedAt, ctx.nowMs)}${card.reviewedBy ? ` · reviewed by ${escapeHtml(card.reviewedBy)}` : ""}${card.aiApproved ? ` · AI approved by ${escapeHtml(card.aiApproved.by)}` : ""}</span>`;
+    const stamp = `<span class="bd-form__stamp">${avatarHtml(card.createdBy, 14)} created ${relTime(card.createdAt, ctx.nowMs)} · ${avatarHtml(card.updatedBy, 14)} updated ${relTime(card.updatedAt, ctx.nowMs)}${card.reviewedBy ? ` · reviewed by ${escapeHtml(nameOf(card.reviewedBy))}` : ""}${card.aiApproved ? ` · AI approved by ${escapeHtml(nameOf(card.aiApproved.by))}` : ""}</span>`;
     const flagsHtml = [
       card.flag ? `<span class="bd-chip bd-chip--flag">${svg("flag", 11)} flagged</span>` : "",
       f.late ? `<span class="bd-chip bd-chip--due is-late">late</span>` : "",
       f.stale ? `<span class="bd-chip bd-chip--stale">stale ${f.daysInColumn}d</span>` : "",
       f.blocked ? `<span class="bd-chip bd-chip--blocked">blocked</span>` : "",
-      card.queued ? `<span class="bd-chip bd-chip--queued">${svg("sparkles", 11)} given to ${escapeHtml(card.queued.for ?? "the AI")}</span>` : "",
+      card.queued ? `<span class="bd-chip bd-chip--queued">${svg("sparkles", 11)} given to ${escapeHtml(nameOf(card.queued.for ?? "the AI"))}</span>` : "",
       f.done ? (kids.some((k) => k.kind === "bug" && !ctx.flags.get(k.id)?.done && !ctx.flags.get(k.id)?.canceled)
         ? `<span class="bd-chip bd-chip--blocked">done, but a bug under it is still open</span>`
         : `<span class="bd-chip bd-chip--due is-ok">done ${relTime(card.completedAt, ctx.nowMs)}</span>`) : "",
@@ -3913,7 +3922,7 @@ export function renderBoard(container: HTMLElement, payload: BoardPayload): void
     const ar = card.aiReview;
     const inHumanReview = f.inReview && !f.done;
     const arLine = ar
-      ? `<div class="bd-review__state bd-review__state--${ar.status}">${svg("sparkles", 12)} AI review: <b>${ar.status === "pending" ? (reviewOverdue(card) ? `none after ${waitHours()} h; read it, then approve it or send it back without one` : "waiting for an AI that did not work on it") : ar.status === "passed" ? `passed by ${escapeHtml(ar.by ?? "an AI")}` : `changes requested by ${escapeHtml(ar.by ?? "an AI")}`}</b>${graded(card) ? `<div class="bd-review__grade"><span class="bd-chip bd-chip--conf bd-chip--conf-${ar.confidence}">${ar.confidence} confidence</span> ${passMeans(card)}. <b>${escapeHtml(adviceLong(ar))}</b></div>` : ""}${ar.status === "passed" ? `<div class="bd-review__session">${escapeHtml(sessionLong(ar.session))}</div>` : ""}${ar.summary ? `<div class="bd-review__summary">${escapeHtml(ar.summary)}</div>` : ""}${ar.note ? `<div class="bd-review__note ${ar.summary ? "bd-tech" : ""}">${escapeHtml(ar.note)}</div>` : ""}</div>`
+      ? `<div class="bd-review__state bd-review__state--${ar.status}">${svg("sparkles", 12)} AI review: <b>${ar.status === "pending" ? (reviewOverdue(card) ? `none after ${waitHours()} h; read it, then approve it or send it back without one` : "waiting for an AI that did not work on it") : ar.status === "passed" ? `passed by ${escapeHtml(nameOf(ar.by ?? "an AI"))}` : `changes requested by ${escapeHtml(nameOf(ar.by ?? "an AI"))}`}</b>${graded(card) ? `<div class="bd-review__grade"><span class="bd-chip bd-chip--conf bd-chip--conf-${ar.confidence}">${ar.confidence} confidence</span> ${passMeans(card)}. <b>${escapeHtml(adviceLong(ar))}</b></div>` : ""}${ar.status === "passed" ? `<div class="bd-review__session">${escapeHtml(sessionLong(ar.session))}</div>` : ""}${ar.summary ? `<div class="bd-review__summary">${escapeHtml(ar.summary)}</div>` : ""}${ar.note ? `<div class="bd-review__note ${ar.summary ? "bd-tech" : ""}">${escapeHtml(ar.note)}</div>` : ""}</div>`
       : state.policy.aiPeerReview && isAiWork(card) && !f.done ? `<div class="bd-review__state">${svg("sparkles", 12)} AI review: not handed in yet</div>` : "";
     const reviewRows = (card.reviews ?? []).slice().reverse().map((r) => `<div class="bd-side__item is-hist">${avatarHtml(r.by, 14)}<span><b>${r.verdict === "approve" ? "approved" : r.verdict === "pass" ? "passed" : "sent back"}</b>${r.kind === "ai" ? ` (${sessionShort(r.session)})` : ""}${r.summary ? `: ${escapeHtml(r.summary)}` : r.note ? `: ${escapeHtml(r.note)}` : ""}${r.summary && r.note ? `<span class="bd-tech bd-review__detail">${escapeHtml(r.note)}</span>` : ""}</span><span class="bd-feed__when">${relTime(r.at, ctx.nowMs)}${r.kind === "human" && r.verdict === "changes" && aiOn(card) ? ` · ${escapeHtml(seenText(`back:${card.id}:${r.at}`))}` : ""}</span></div>`).join("");
     const waitsForAi = peerPending(card) && !reviewOverdue(card);
@@ -3926,7 +3935,7 @@ export function renderBoard(container: HTMLElement, payload: BoardPayload): void
     const supLink = (id: string) => state.cards[id] ? `<span class="bd-req__card" data-card-open="${escapeHtml(id)}">${escapeHtml(id)}</span> "${escapeHtml(state.cards[id].title)}"` : escapeHtml(id);
     const replaces = Object.values(state.cards).filter((c) => c.dropped?.supersededBy === card.id && ctx.flags.get(c.id)?.canceled);
     const droppedTop = f.canceled ? `<section class="bd-dropbox" aria-label="Dropped">
-        <div class="bd-dropbox__h">Dropped <span class="bd-feed__when">${escapeHtml(dr?.by ?? card.movedBy)} · ${relTime(dr?.at ?? card.movedAt, ctx.nowMs)}${dr?.from ? ` · was in ${escapeHtml(colLabel(dr.from))}` : ""}</span></div>
+        <div class="bd-dropbox__h">Dropped <span class="bd-feed__when">${escapeHtml(nameOf(dr?.by ?? card.movedBy))} · ${relTime(dr?.at ?? card.movedAt, ctx.nowMs)}${dr?.from ? ` · was in ${escapeHtml(colLabel(dr.from))}` : ""}</span></div>
         ${dr?.supersededBy ? `<div class="bd-dropbox__line">Superseded by ${supLink(dr.supersededBy)}</div>` : ""}
         ${dr?.reason ? `<div class="bd-dropbox__line">${richText(dr.reason)}</div>` : ""}
         ${editable ? `<div class="bd-decide__actions"><button type="button" class="bd-btn bd-btn--small bd-dropbox__back">Bring it back</button><span class="bd-pop__hint">It returns to ${escapeHtml(colLabel(restoreTarget(card)))}.</span></div>` : ""}
@@ -3943,13 +3952,13 @@ export function renderBoard(container: HTMLElement, payload: BoardPayload): void
     // One line while someone works on it; the claim's mechanics live in its tooltip and the ⋯ menu.
     const working = card.claim && !f.done && !card.decision && !card.handedIn && !stageOf(card.column) ? card.claim : null;
     const stDrawer = statusFor(card, ctx.kinds, ctx.nowMs);
-    const earlierLine = !f.done && stDrawer.earlier ? `<div class="bd-form__progress bd-form__progress--earlier" title="${escapeHtml(`Written before the latest claim, return, review or hand-in, so it may no longer be true`)}">${avatarHtml(stDrawer.earlier.by, 14, "", true)} <span><b>Earlier progress:</b> ${escapeHtml(stDrawer.earlier.note)}</span> <span class="bd-feed__when">${escapeHtml(stDrawer.earlier.by)} · ${relTime(stDrawer.earlier.at, ctx.nowMs)}</span></div>` : "";
+    const earlierLine = !f.done && stDrawer.earlier ? `<div class="bd-form__progress bd-form__progress--earlier" title="${escapeHtml(`Written before the latest claim, return, review or hand-in, so it may no longer be true`)}">${avatarHtml(stDrawer.earlier.by, 14, "", true)} <span><b>Earlier progress:</b> ${escapeHtml(stDrawer.earlier.note)}</span> <span class="bd-feed__when">${escapeHtml(nameOf(stDrawer.earlier.by))} · ${relTime(stDrawer.earlier.at, ctx.nowMs)}</span></div>` : "";
     const waitingLine = !f.done && stDrawer.waiting ? (() => {
       const w = stDrawer.waiting;
-      const detail = w.kind === "returned" ? `${escapeHtml(w.by)} asked for changes ${relTime(w.at, ctx.nowMs)}: ${escapeHtml(w.reason)}` : `${escapeHtml(w.from ?? w.to ?? "The holder")}'s claim ended ${relTime(w.at, ctx.nowMs)}: ${escapeHtml(w.reason)}. The work is kept`;
-      return `<div class="bd-form__progress" title="Nobody is working on it. ${w.to ? escapeHtml(`${w.to} claims it again to continue, or a person hands it to someone else.`) : "A person continues it."}">${avatarHtml(w.to ?? w.by, 14, "", true)} <span><b>${escapeHtml(stDrawer.label)}.</b> ${detail}</span></div>`;
+      const detail = w.kind === "returned" ? `${escapeHtml(nameOf(w.by))} asked for changes ${relTime(w.at, ctx.nowMs)}: ${escapeHtml(w.reason)}` : `${escapeHtml(nameOf(w.from ?? w.to ?? "The holder"))}'s claim ended ${relTime(w.at, ctx.nowMs)}: ${escapeHtml(w.reason)}. The work is kept`;
+      return `<div class="bd-form__progress" title="Nobody is working on it. ${w.to ? escapeHtml(`${nameOf(w.to)} claims it again to continue, or a person hands it to someone else.`) : "A person continues it."}">${avatarHtml(w.to ?? w.by, 14, "", true)} <span><b>${escapeHtml(stDrawer.label)}.</b> ${detail}</span></div>`;
     })() : "";
-    const progressNowLine = !f.done && (stDrawer.now || working) ? `<div class="bd-form__progress"${working ? ` title="${escapeHtml(`${working.by} claimed it ${relTime(working.at, ctx.nowMs)} (attempt ${working.attempt}). The claim ends ${clock(claimEnds(working))} unless the work is handed in; the claim then ends and the ticket stays where it is, with the work kept. Release it or roll it back from the ⋯ menu.`)}"` : ""}>${avatarHtml(stDrawer.now?.by ?? working!.by, 14, "", true)} <span>${stDrawer.now ? `<b>Now:</b> ${escapeHtml(stDrawer.now.note)}` : `<b>${escapeHtml(stDrawer.label)}</b>`}</span> <span class="bd-feed__when">${stDrawer.now ? `note ${relTime(stDrawer.now.at, ctx.nowMs)}${working ? " · " : ""}` : ""}${working ? `claim ${leftShort(claimEnds(working) - ctx.nowMs)}` : ""}</span></div>` : "";
+    const progressNowLine = !f.done && (stDrawer.now || working) ? `<div class="bd-form__progress"${working ? ` title="${escapeHtml(`${nameOf(working.by)} claimed it ${relTime(working.at, ctx.nowMs)} (attempt ${working.attempt}). The claim ends ${clock(claimEnds(working))} unless the work is handed in; the claim then ends and the ticket stays where it is, with the work kept. Release it or roll it back from the ⋯ menu.`)}"` : ""}>${avatarHtml(stDrawer.now?.by ?? working!.by, 14, "", true)} <span>${stDrawer.now ? `<b>Now:</b> ${escapeHtml(stDrawer.now.note)}` : `<b>${escapeHtml(stDrawer.label)}</b>`}</span> <span class="bd-feed__when">${stDrawer.now ? `note ${relTime(stDrawer.now.at, ctx.nowMs)}${working ? " · " : ""}` : ""}${working ? `claim ${leftShort(claimEnds(working) - ctx.nowMs)}` : ""}</span></div>` : "";
     const progressLine = waitingLine ? `${waitingLine}${earlierLine}` : `${progressNowLine}${earlierLine}`;
     const protectedDeps = (card.personBlockers ?? (state.actors[card.lastBy?.blockedBy?.by ?? card.createdBy]?.kind === "ai" ? [] : card.blockedBy ?? [])).filter((id) => !card.pmDelegatedBlockers?.includes(id));
     const dependencyControls = editable && myRole() === "admin" && state.projectManager && card.blockedBy?.length ? `<details class="bd-form__notes"><summary>Project Manager dependency permissions</summary><p>Protected dependencies can only be changed by a person.</p>${card.blockedBy.map((id) => `<p>${escapeHtml(state.cards[id]?.title ?? id)}: <button type="button" class="bd-btn bd-btn--small" data-pm-blocker="${escapeHtml(id)}" data-protect="${!protectedDeps.includes(id)}">${protectedDeps.includes(id) ? "Let the Project Manager change this" : "Protect this dependency"}</button></p>`).join("")}</details>` : "";
@@ -3960,7 +3969,7 @@ export function renderBoard(container: HTMLElement, payload: BoardPayload): void
       ${!editing ? "" : `<form class="bd-form">
         <div class="bd-form__titlerow"><input class="bd-form__title" name="title" value="${escapeHtml(card.title)}" maxlength="300" ${ro}><span class="bd-form__owner" data-people="${escapeHtml(card.id)}" title="Owner, collaborators, active workers and followers">${card.owner ? avatarHtml(card.owner, 22, "", true) : svg("users", 16)}</span></div>
         ${progressLine}
-        <div class="bd-form__people"><span>Owner <b>${escapeHtml(card.owner ?? "nobody")}</b></span>${card.collaborators?.length ? `<span>Collaborators: ${escapeHtml(card.collaborators.join(", "))}</span>` : ""}${card.workers.length ? `<span>Working: ${card.workers.map((w) => avatarHtml(w, 14)).join("")}</span>` : ""}${card.viewers.length ? `<span>Viewers: ${card.viewers.map((w) => avatarHtml(w, 14)).join("")}</span>` : ""}<button type="button" class="bd-btn bd-btn--small" data-people="${escapeHtml(card.id)}">Change</button></div>
+        <div class="bd-form__people"><span>Owner <b>${escapeHtml(nameOf(card.owner ?? "nobody"))}</b></span>${card.collaborators?.length ? `<span>Collaborators: ${escapeHtml(card.collaborators.map(nameOf).join(", "))}</span>` : ""}${card.workers.length ? `<span>Working: ${card.workers.map((w) => avatarHtml(w, 14)).join("")}</span>` : ""}${card.viewers.length ? `<span>Viewers: ${card.viewers.map((w) => avatarHtml(w, 14)).join("")}</span>` : ""}<button type="button" class="bd-btn bd-btn--small" data-people="${escapeHtml(card.id)}">Change</button></div>
         <div class="bd-form__grid">
           <label>Column<select name="column" ${ro}>${colOpts}</select></label>
           <label>Priority<select name="priority" ${ro}>${prioOpts}</select></label>
@@ -3988,7 +3997,7 @@ export function renderBoard(container: HTMLElement, payload: BoardPayload): void
       ${reviewHtml}
       <div class="bd-side__section">Comments${card.comments?.length ? ` <span class="bd-feed__when">${card.comments.length}</span>` : ""}</div>
       <div class="bd-comments">
-        ${(card.comments ?? []).map((c) => `<div class="bd-comment ${c.by === actor ? "is-me" : ""}"><div class="bd-comment__head">${avatarHtml(c.by, 14)} <b>${escapeHtml(c.by)}</b><span class="bd-feed__when">${relTime(c.at, ctx.nowMs)}${c.kind === "human" && (aiOn(card) || mentionsAi(c.text)) ? ` · ${escapeHtml(seenText(`comment:${card.id}:${c.id}`))}` : ""}</span></div><div class="bd-comment__text">${richText(c.text)}</div></div>`).join("") || `<div class="bd-empty">No comments yet.</div>`}
+        ${(card.comments ?? []).map((c) => `<div class="bd-comment ${c.by === actor ? "is-me" : ""}"><div class="bd-comment__head">${avatarHtml(c.by, 14)} <b>${escapeHtml(nameOf(c.by))}</b><span class="bd-feed__when">${relTime(c.at, ctx.nowMs)}${c.kind === "human" && (aiOn(card) || mentionsAi(c.text)) ? ` · ${escapeHtml(seenText(`comment:${card.id}:${c.id}`))}` : ""}</span></div><div class="bd-comment__text">${richText(c.text)}</div></div>`).join("") || `<div class="bd-empty">No comments yet.</div>`}
         ${actor && myRole() !== "blocked" && state.lifecycle.status === "hot" ? `<textarea class="bd-comment__new" rows="2" maxlength="4000" placeholder="Comment for the humans and AIs on this ticket. @name mentions someone; Ctrl+Enter sends" aria-label="New comment"></textarea><div class="bd-pop__actions"><button type="button" class="bd-btn bd-btn--small bd-comment__send">Comment</button></div>` : ""}
       </div>
       ${reqs.length ? `<div class="bd-side__section">Requests</div><div class="bd-side__list">${reqs.map((r) => `<div class="bd-side__item is-hist">${avatarHtml(r.by, 14)}<span>${r.to === "human" ? "<b>asks you:</b> " : ""}${richText(r.text)}${r.status === "done" ? ` <em>· ${r.to === "human" ? "answered" : "done"}${r.note ? `: ${richText(r.note)}` : ""}</em>` : ""}</span>${r.to === "human" && r.status === "open" && canEdit() ? `<button type="button" class="bd-btn bd-btn--small bd-btn--primary" data-answer="${escapeHtml(r.id)}">Answer</button>` : ""}<span class="bd-feed__when">${relTime(r.at, ctx.nowMs)}</span></div>`).join("")}</div>` : ""}
@@ -4201,7 +4210,7 @@ export function renderBoard(container: HTMLElement, payload: BoardPayload): void
           return JSON.stringify((base as unknown as Record<string, unknown>)[k] ?? null) !== JSON.stringify((card as unknown as Record<string, unknown>)[k] ?? null);
         });
         if (clash.length) {
-          if (!(await askConfirm(form.querySelector<HTMLElement>(".bd-form__actions .bd-btn--primary"), `${card.updatedBy} changed ${clash.map((k) => (k === "sections" ? "the description" : k)).join(", ")} on ${card.id} after you opened it. Save your version over theirs?`, "Save mine"))) return;
+          if (!(await askConfirm(form.querySelector<HTMLElement>(".bd-form__actions .bd-btn--primary"), `${nameOf(card.updatedBy)} changed ${clash.map((k) => (k === "sections" ? "the description" : k)).join(", ")} on ${card.id} after you opened it. Save your version over theirs?`, "Save mine"))) return;
           overwrite = true;
         }
       }
@@ -4261,13 +4270,13 @@ export function renderBoard(container: HTMLElement, payload: BoardPayload): void
       const str = (k: string) => String(fd.get(k) ?? "").trim();
       const patch: Record<string, unknown> = { id: cur.id };
       const title = str("title"); if (title && title !== cur.title) patch.title = title;
-      for (const k of ["owner", "targetDate", "goal", "body"] as const) { const v = str(k); if (v !== (cur[k] ?? "")) patch[k] = v || null; }
+      for (const k of ["owner", "targetDate", "goal", "body"] as const) { const v = k === "owner" ? actorNamed(state.actors, str(k)) : str(k); if (v !== (cur[k] ?? "")) patch[k] = v || null; }
       if (Object.keys(patch).length === 1) { showToast("Nothing changed"); return; }
       const saveBtn = form.querySelector<HTMLElement>(".bd-form__actions .bd-btn--primary");
       const base = ui.storyBase?.id === cur.id ? ui.storyBase : null;
       const names: Record<string, string> = { title: "title", owner: "owner", targetDate: "target date", goal: "goal", body: "story text" };
       const clash = base ? Object.keys(patch).filter((k) => k !== "id" && JSON.stringify((base as unknown as Record<string, unknown>)[k] ?? null) !== JSON.stringify((cur as unknown as Record<string, unknown>)[k] ?? null)) : [];
-      if (clash.length && !(await askConfirm(saveBtn, `${cur.updatedBy} changed the ${clash.map((k) => names[k] ?? k).join(", ")} of ${cur.id} after you opened it. Save your version over theirs?`, "Save mine"))) return;
+      if (clash.length && !(await askConfirm(saveBtn, `${nameOf(cur.updatedBy)} changed the ${clash.map((k) => names[k] ?? k).join(", ")} of ${cur.id} after you opened it. Save your version over theirs?`, "Save mine"))) return;
       let res = await send([{ op: "upsert_story", story: { ...patch, ...(base && !clash.length ? { baseV: base.v } : {}) } as { id: string } }], { silent: true });
       const race = !res.ok ? /Changed since you read it: story \S+ \(by (.+?)\)/.exec(res.message ?? "") : null;
       if (race) {
@@ -4293,14 +4302,14 @@ export function renderBoard(container: HTMLElement, payload: BoardPayload): void
     const people = knownActors();
     const row = (id: string) => `
       <div class="bd-people__row">
-        ${avatarHtml(id, 18)}<span class="bd-people__name">${escapeHtml(id)}</span>
+        ${avatarHtml(id, 18)}<span class="bd-people__name">${escapeHtml(nameOf(id))}</span>
         <label title="Responsible for the outcome"><input type="radio" name="owner" value="${escapeHtml(id)}" ${card.owner === id ? "checked" : ""} ${canEdit() ? "" : "disabled"}> owner</label>
         <label title="Collaborator: may help, but has not started work"><input type="checkbox" name="collaborator" value="${escapeHtml(id)}" ${card.collaborators?.includes(id) ? "checked" : ""} ${canEdit() ? "" : "disabled"}> can help</label>
         <label title="Following"><input type="checkbox" name="viewer" value="${escapeHtml(id)}" ${card.viewers.includes(id) ? "checked" : ""} ${canEdit() ? "" : "disabled"}> viewer</label>
       </div>`;
     pop.open(anchor, `
       <div class="bd-pop__title">${svg("users", 14)} People on ${escapeHtml(card.id)}</div>
-      <p class="bd-people__status">Currently working: ${card.workers.length ? escapeHtml(card.workers.join(", ")) : "nobody"}. Agents claim when they start.</p>
+      <p class="bd-people__status">Currently working: ${card.workers.length ? escapeHtml(card.workers.map(nameOf).join(", ")) : "nobody"}. Agents claim when they start.</p>
       <div class="bd-people">${people.map(row).join("")}</div>
       <label class="bd-people__row bd-people__row--none"><input type="radio" name="owner" value="" ${!card.owner ? "checked" : ""} ${canEdit() ? "" : "disabled"}> no owner</label>
       ${canEdit() ? `<div class="bd-people__add"><input placeholder="Add a person or AI by id, Enter" maxlength="80"></div><div class="bd-pop__actions"><button type="button" class="bd-btn bd-btn--primary bd-people__apply">Apply</button><span class="bd-pop__hint">One owner is responsible. Collaborators may help; permission starts nobody.</span></div>` : ""}`,
@@ -4309,7 +4318,7 @@ export function renderBoard(container: HTMLElement, payload: BoardPayload): void
         add?.addEventListener("keydown", (e) => {
           if (e.key !== "Enter") return;
           e.preventDefault();
-          const id = add.value.trim();
+          const id = actorNamed(state.actors, add.value.trim());
           if (!id) return;
           p.querySelector(".bd-people")!.insertAdjacentHTML("beforeend", row(id));
           add.value = "";
@@ -4356,7 +4365,7 @@ export function renderBoard(container: HTMLElement, payload: BoardPayload): void
       : [
         { label: "Give to the AI now", hint: why ?? "A", disabled: closed, onClick: () => { void aiDoNow(card.id); } },
         { label: "Add to the AI's queue", hint: why, disabled: closed, onClick: () => { void aiDoNow(card.id, undefined, false); } },
-        ...(ais.length > 1 ? [{ label: "Give to…", disabled: closed, submenu: () => ais.map((ai) => ({ label: ai, icon: avatarHtml(ai, 14), onClick: () => { void aiDoNow(card.id, ai); } })) }] : []),
+        ...(ais.length > 1 ? [{ label: "Give to…", disabled: closed, submenu: () => ais.map((ai) => ({ label: nameOf(ai), icon: avatarHtml(ai, 14), onClick: () => { void aiDoNow(card.id, ai); } })) }] : []),
       ];
     items.push({ separator: true, label: "" });
     if (actor) items.push({ label: "Take it myself", onClick: () => { void send([{ op: "upsert", card: { id: card.id, owner: actor } }]); } });
@@ -4598,18 +4607,18 @@ export function renderBoard(container: HTMLElement, payload: BoardPayload): void
       lines.push(`Estimates (${UNIT_META[state.estimateUnit]?.long ?? "story points"}): ${fmtEstimate(estOf(openCards), state.estimateUnit)} open, ${fmtEstimate(estOf(cards.filter((c) => ctx.flags.get(c.id)!.done)), state.estimateUnit)} done; ${openCards.filter((c) => typeof c.estimate !== "number").length} open ticket(s) without an estimate.`, "");
     }
     const open = openRequests();
-    if (open.length) { lines.push(`## Open requests for the AI`, ""); for (const r of open) lines.push(`- **${r.id}** by ${r.by}${r.card ? ` on ${r.card}` : ""}: ${r.text}`); lines.push(""); }
+    if (open.length) { lines.push(`## Open requests for the AI`, ""); for (const r of open) lines.push(`- **${r.id}** by ${nameOf(r.by)}${r.card ? ` on ${r.card}` : ""}: ${r.text}`); lines.push(""); }
     for (const col of state.columns) {
       const inCol = cards.filter((c) => c.column === col.id).sort(sortCards);
       lines.push(`## ${col.label} (${inCol.length})`, "");
       for (const c of inCol) {
         const f = ctx.flags.get(c.id)!;
-        const meta = [c.kind && c.kind !== "task" ? KIND_META[c.kind]?.label : "", c.priority && c.priority !== "none" ? `priority ${c.priority}` : "", c.owner ? `owner ${c.owner}` : "", c.due ? `due ${c.due}${f.done && c.completedAt ? (ymdOf(c.completedAt) > c.due ? " (finished late)" : " (on time)") : ""}` : "", typeof c.estimate === "number" ? `estimate ${fmtEstimate(c.estimate, state.estimateUnit)}` : "", c.labels?.length ? `labels ${c.labels.join(", ")}` : "", c.story ? `story ${c.story}` : "", c.parent ? `subtask of ${c.parent}` : "", c.flag ? `FLAGGED: ${c.flag}` : "", f.late ? "LATE" : "", f.blocked ? "BLOCKED" : ""].filter(Boolean).join(" · ");
+        const meta = [c.kind && c.kind !== "task" ? KIND_META[c.kind]?.label : "", c.priority && c.priority !== "none" ? `priority ${c.priority}` : "", c.owner ? `owner ${nameOf(c.owner)}` : "", c.due ? `due ${c.due}${f.done && c.completedAt ? (ymdOf(c.completedAt) > c.due ? " (finished late)" : " (on time)") : ""}` : "", typeof c.estimate === "number" ? `estimate ${fmtEstimate(c.estimate, state.estimateUnit)}` : "", c.labels?.length ? `labels ${c.labels.join(", ")}` : "", c.story ? `story ${c.story}` : "", c.parent ? `subtask of ${c.parent}` : "", c.flag ? `FLAGGED: ${c.flag}` : "", f.late ? "LATE" : "", f.blocked ? "BLOCKED" : ""].filter(Boolean).join(" · ");
         lines.push(`### ${c.id} ${c.title}`, meta ? `_${meta}_` : "", "");
-        if (c.collaborators?.length) lines.push(`Collaborators: ${c.collaborators.join(", ")} (permission to help); currently working: ${c.workers.join(", ") || "nobody"}.`, "");
+        if (c.collaborators?.length) lines.push(`Collaborators: ${c.collaborators.map(nameOf).join(", ")} (permission to help); currently working: ${c.workers.map(nameOf).join(", ") || "nobody"}.`, "");
         if (c.recap) lines.push("**In plain words**", "", ...(c.recap.result ? [`- Result: ${RESULT_META[c.recap.result]?.label ?? c.recap.result}`] : []), `- Looked for: ${c.recap.lookedFor}`, `- Found: ${c.recap.found}`, `- Next: ${c.recap.next}`, "");
         for (const k of SECTION_KEYS) { const s = c.sections[k]; if (s.text) lines.push(`**${SECTION_LABELS[k]}**`, "", s.text, ""); }
-        if (c.checks?.length) lines.push("**Done when**", "", ...c.checks.map((k) => `- [${k.evidence ? "x" : " "}] ${k.text}${k.evidence ? ` (evidence: ${k.evidence.text})` : k.unproven ? ` (not proven: ${k.unproven.reason})` : ""}${k.look ? ` (screen checker ${k.look.by}: ${k.look.result.replace("_", " ")})` : ""}${k.evidence?.images?.length ? ` (${k.evidence.images.length} picture${k.evidence.images.length === 1 ? "" : "s"} on the board)` : ""}`), "");
+        if (c.checks?.length) lines.push("**Done when**", "", ...c.checks.map((k) => `- [${k.evidence ? "x" : " "}] ${k.text}${k.evidence ? ` (evidence: ${k.evidence.text})` : k.unproven ? ` (not proven: ${k.unproven.reason})` : ""}${k.look ? ` (screen checker ${nameOf(k.look.by)}: ${k.look.result.replace("_", " ")})` : ""}${k.evidence?.images?.length ? ` (${k.evidence.images.length} picture${k.evidence.images.length === 1 ? "" : "s"} on the board)` : ""}`), "");
         if (c.notes) lines.push(c.notes, "");
         const kids = childrenOf(c.id);
         if (kids.length) { lines.push(`Subtasks: ${kids.map((k) => `${k.id} ${k.title} (${colLabel(k.column)}${k.kind === "bug" && !ctx.flags.get(k.id)?.done && !ctx.flags.get(k.id)?.canceled ? ", OPEN BUG" : ""})`).join("; ")}`, ""); }
@@ -4618,7 +4627,7 @@ export function renderBoard(container: HTMLElement, payload: BoardPayload): void
     const stories = Object.values(state.stories);
     if (stories.length) { lines.push(`## Stories`, ""); for (const s of stories) { const linked = cards.filter((c) => c.story === s.id); lines.push(`### ${s.id} ${s.title}`, s.goal ? `Goal: ${s.goal}` : "", s.body ?? "", `Tickets: ${linked.map((c) => `${c.id} (${colLabel(c.column)})`).join(", ") || "none"}`, ""); } }
     lines.push(`## Recent activity`, "");
-    for (const a of [...state.activity].reverse().slice(0, 40)) lines.push(`- ${new Date(a.ts).toLocaleString()} · ${a.actor}: ${describe(a, false).replace(/<[^>]+>/g, "")}`);
+    for (const a of [...state.activity].reverse().slice(0, 40)) lines.push(`- ${new Date(a.ts).toLocaleString()} · ${nameOf(a.actor)}: ${describe(a, false).replace(/<[^>]+>/g, "")}`);
     void h;
     return lines.filter((l, i, arr) => !(l === "" && arr[i - 1] === "")).join("\n");
   }
@@ -4729,8 +4738,8 @@ export function renderBoard(container: HTMLElement, payload: BoardPayload): void
         ? resultBlock(c, Date.now(), false)
         : `<p class="bd-rv__none">The agent left no plain-words summary.${fallback ? ` What it was for: ${escapeHtml(fallback.length > 300 ? `${fallback.slice(0, 300)}…` : fallback)}` : ""}</p>`;
       const review = ar?.status === "passed"
-        ? `<div class="bd-rv__review">${ar.confidence ? `<span class="bd-chip bd-chip--conf bd-chip--conf-${ar.confidence}">${escapeHtml(ar.confidence)} confidence</span> ` : ""}${escapeHtml(adviceLong(ar))} <span class="bd-rv__by">${escapeHtml(ar.by ?? "An AI")} · ${escapeHtml(sessionShort(ar.session))}</span>${ar.summary ? `<div class="bd-review__summary">${escapeHtml(ar.summary)}</div>` : ""}${rv.tech && ar.note ? `<div class="bd-review__note">${escapeHtml(ar.note)}</div>` : ""}</div>`
-        : ar?.status === "changes" ? `<div class="bd-rv__review is-soon">${escapeHtml(ar.by ?? "An AI reviewer")} asked for changes. Read why before you approve.${ar.summary ? `<div class="bd-review__summary">${escapeHtml(ar.summary)}</div>` : ""}</div>`
+        ? `<div class="bd-rv__review">${ar.confidence ? `<span class="bd-chip bd-chip--conf bd-chip--conf-${ar.confidence}">${escapeHtml(ar.confidence)} confidence</span> ` : ""}${escapeHtml(adviceLong(ar))} <span class="bd-rv__by">${escapeHtml(nameOf(ar.by ?? "An AI"))} · ${escapeHtml(sessionShort(ar.session))}</span>${ar.summary ? `<div class="bd-review__summary">${escapeHtml(ar.summary)}</div>` : ""}${rv.tech && ar.note ? `<div class="bd-review__note">${escapeHtml(ar.note)}</div>` : ""}</div>`
+        : ar?.status === "changes" ? `<div class="bd-rv__review is-soon">${escapeHtml(nameOf(ar.by ?? "An AI reviewer"))} asked for changes. Read why before you approve.${ar.summary ? `<div class="bd-review__summary">${escapeHtml(ar.summary)}</div>` : ""}</div>`
         : ar?.status === "pending" && reviewOverdue(c) ? `<div class="bd-rv__review is-soon">No AI review came within ${waitHours()} h. Read it before you approve.</div>`
         : `<div class="bd-rv__review is-soon">No AI review on this one. Read it before you approve.</div>`;
       const checkList = checks.length
@@ -4898,7 +4907,7 @@ export function renderBoard(container: HTMLElement, payload: BoardPayload): void
         : { label: "Give to the AI now", hint: why, disabled: closed, submenu: () => [
           { label: "Any AI (the first free agent takes it)", onClick: () => { void aiDoNow(card.id); } },
           sep,
-          ...ais.map((ai) => ({ label: ai, icon: avatarHtml(ai, 14), onClick: () => { void aiDoNow(card.id, ai); } })),
+          ...ais.map((ai) => ({ label: nameOf(ai), icon: avatarHtml(ai, 14), onClick: () => { void aiDoNow(card.id, ai); } })),
         ] };
     const items: MenuItem[] = [
       { label: "Open", onClick: () => openDrawer("card", card.id, true) },
@@ -5099,7 +5108,7 @@ export function renderBoard(container: HTMLElement, payload: BoardPayload): void
     e.stopPropagation();
     const id = el.dataset.id!;
     const lock = state.locks[id];
-    if (lock && !isMine(lock)) { showToast(`${lock.actor} is moving ${id} right now`, true); return; }
+    if (lock && !isMine(lock)) { showToast(`${nameOf(lock.actor)} is moving ${id} right now`, true); return; }
     const startX = e.clientX, startY = e.clientY, pointerId = e.pointerId;
     let started = false;
     const onMove = (ev: PointerEvent) => {

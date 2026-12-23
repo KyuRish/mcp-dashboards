@@ -21,6 +21,8 @@ export interface SettingsHost {
   readonly pastWorkerCount: number;
   people(): SettingsPerson[];
   avatar(id: string, size: number, live?: boolean): string;
+  /** The name people see for an actor. */
+  name(id: string): string;
   ago(iso: string | undefined, nowMs?: number): string;
   unitName(unit: EstimateUnit): string;
   send(ops: Op[], opts?: { silent?: boolean }): Promise<OpResult>;
@@ -60,7 +62,7 @@ export function renderSettings(root: HTMLElement, host: SettingsHost): void {
       : `<span class="bd-access__role bd-access__role--${role}">${role}${id === actor ? " (you)" : ""}</span>`;
     return `
       <tr class="${role === "blocked" ? "is-blocked" : ""}">
-        <td>${host.avatar(id, 22, true)} <span class="bd-access__name">${escapeHtml(id)}</span>${id === state.admin ? ` <span class="bd-access__tag">board admin</span>` : ""}${bound ? ` <span class="bd-access__tag" title="This name is tied to the browser that first used it">tied to a browser</span>${admin && id !== actor ? ` <button type="button" class="bd-btn bd-btn--small" data-release="${escapeHtml(id)}" title="Let this name be used from another browser (e.g. a new computer)">Release</button>` : ""}` : ""}${reused}</td>
+        <td>${host.avatar(id, 22, true)} <span class="bd-access__name">${escapeHtml(host.name(id))}</span>${id === state.admin ? ` <span class="bd-access__tag">board admin</span>` : ""}${bound ? ` <span class="bd-access__tag" title="This name is tied to the browser that first used it">tied to a browser</span>${admin && id !== actor ? ` <button type="button" class="bd-btn bd-btn--small" data-release="${escapeHtml(id)}" title="Let this name be used from another browser (e.g. a new computer)">Release</button>` : ""}` : ""}${reused}</td>
         <td><span class="bd-access__kind bd-access__kind--${kind}">${kind === "ai" ? "AI" : kind === "human" ? "human" : "not yet written"}</span></td>
         <td>${control}</td>
         <td class="bd-access__num">${owns}</td>
@@ -79,10 +81,10 @@ export function renderSettings(root: HTMLElement, host: SettingsHost): void {
   const pmExpired = !!state.pmOffer && !shownOffer;
   const pmAsk = `<p class="bd-access__text">To appoint one, paste this to the AI in its chat: <q class="bd-pm-prompt">${escapeHtml(pmPrompt)}</q></p>`;
   const pmBody = (shownOffer
-    ? `<div class="bd-pm-offer"><p class="bd-pm-offer__who"><strong>${escapeHtml(shownOffer.actor)}</strong> has asked ${shownPm === shownOffer.actor ? "to keep the role from a new or reloaded chat" : "to be appointed"}.</p><p class="bd-pm-offer__ref"><span class="bd-pm-offer__label">Request reference</span><code class="bd-pm-ref">${escapeHtml(shownOffer.id.slice(0, 8))}</code></p><p class="bd-access__text">Compare it with the reference in the AI chat and appoint only if they match. This is not the one-time setup code that starts a board. The request lapses at <strong>${escapeHtml(pmTime(shownOffer.expiresAt))}</strong>.</p></div>`
+    ? `<div class="bd-pm-offer"><p class="bd-pm-offer__who"><strong>${escapeHtml(host.name(shownOffer.actor))}</strong> has asked ${shownPm === shownOffer.actor ? "to keep the role from a new or reloaded chat" : "to be appointed"}.</p><p class="bd-pm-offer__ref"><span class="bd-pm-offer__label">Request reference</span><code class="bd-pm-ref">${escapeHtml(shownOffer.id.slice(0, 8))}</code></p><p class="bd-access__text">Compare it with the reference in the AI chat and appoint only if they match. This is not the one-time setup code that starts a board. The request lapses at <strong>${escapeHtml(pmTime(shownOffer.expiresAt))}</strong>.</p></div>`
     : "")
-    + (shownPm ? `<p class="bd-pm-current"><strong>${escapeHtml(shownPm)}</strong> is the Project Manager.</p>` : "")
-    + (!shownOffer && admin && (pmExpired || !shownPm) ? `${pmExpired ? `<p class="bd-pm-expired" role="status">The request${state.pmOffer ? ` from <strong>${escapeHtml(state.pmOffer.actor)}</strong>` : ""} expired at ${escapeHtml(pmTime(state.pmOffer!.expiresAt))}. Nothing was appointed.</p>` : `<p class="bd-access__text">No Project Manager appointed.</p>`}${pmAsk}` : "")
+    + (shownPm ? `<p class="bd-pm-current"><strong>${escapeHtml(host.name(shownPm))}</strong> is the Project Manager.</p>` : "")
+    + (!shownOffer && admin && (pmExpired || !shownPm) ? `${pmExpired ? `<p class="bd-pm-expired" role="status">The request${state.pmOffer ? ` from <strong>${escapeHtml(host.name(state.pmOffer.actor))}</strong>` : ""} expired at ${escapeHtml(pmTime(state.pmOffer!.expiresAt))}. Nothing was appointed.</p>` : `<p class="bd-access__text">No Project Manager appointed.</p>`}${pmAsk}` : "")
     + (!shownOffer && !admin && !shownPm ? `<p class="bd-access__text">No Project Manager appointed. The board owner can ask an AI to request the role.</p>` : "")
     + (admin && (shownOffer || shownPm) ? `<p class="bd-pm-actions">${shownOffer ? `<button type="button" class="bd-btn bd-btn--small bd-pm-appoint">Appoint Project Manager</button> <button type="button" class="bd-btn bd-btn--small bd-pm-dismiss">Dismiss request</button>` : ""}${shownPm ? `<button type="button" class="bd-btn bd-btn--small bd-pm-revoke">Revoke appointment</button>` : ""}</p>` : "");
   root.innerHTML = `
@@ -126,9 +128,9 @@ export function renderSettings(root: HTMLElement, host: SettingsHost): void {
           ${pol("humanReviewForBugs", "A bug needs a human review before it can be completed")}
           ${pol("aiPeerReview", "AI review: an AI that did not do the work reviews every ticket in Review and says how closely you need to look; work an AI did needs its pass before you approve")}
           ${pol("aiAutoPick", "The AI may take unowned To Do tickets on its own (otherwise only the ones you give it)")}
-          <div class="bd-policy__row">Reviewer agents: ${ais.map((id) => `<label><input type="checkbox" data-pollist="aiReviewers" value="${escapeHtml(id)}" ${(p.aiReviewers ?? []).includes(id) ? "checked" : ""} ${admin ? "" : "disabled"}> ${escapeHtml(id)}</label>`).join(" ") || "no agent yet"}</div>
+          <div class="bd-policy__row">Reviewer agents: ${ais.map((id) => `<label><input type="checkbox" data-pollist="aiReviewers" value="${escapeHtml(id)}" ${(p.aiReviewers ?? []).includes(id) ? "checked" : ""} ${admin ? "" : "disabled"}> ${escapeHtml(host.name(id))}</label>`).join(" ") || "no agent yet"}</div>
           <p class="bd-access__text">A reviewer agent is given every ticket that waits for an AI review, never its own work, and its board watcher wakes its chat for them. Agents that hand work in then leave the review to it. With none, the agent handing in starts a reviewer of its own.</p>
-          <div class="bd-policy__row">Screen checker agents: ${ais.map((id) => `<label><input type="checkbox" data-pollist="screenCheckers" value="${escapeHtml(id)}" ${(p.screenCheckers ?? []).includes(id) ? "checked" : ""} ${admin ? "" : "disabled"}> ${escapeHtml(id)}</label>`).join(" ") || "no agent yet"}</div>
+          <div class="bd-policy__row">Screen checker agents: ${ais.map((id) => `<label><input type="checkbox" data-pollist="screenCheckers" value="${escapeHtml(id)}" ${(p.screenCheckers ?? []).includes(id) ? "checked" : ""} ${admin ? "" : "disabled"}> ${escapeHtml(host.name(id))}</label>`).join(" ") || "no agent yet"}</div>
           <p class="bd-access__text">A screen checker agent opens the screens nobody saw (a screen check proven in words only, or a check not proven) on work in Review, never its own, and takes its own new picture. If the screen does not match, the work goes back to the agent. Its board watcher wakes it; add --once to the watcher for a daily sweep.</p>
           <details class="bd-policy__autobox" data-keep="auto" ${host.details.auto ?? p.autoComplete ? "open" : ""}>
           <summary>Advanced: let pre-approved work complete without you <span class="bd-policy__state">${p.autoComplete ? "on" : "off"}</span></summary>
@@ -140,7 +142,7 @@ export function renderSettings(root: HTMLElement, host: SettingsHost): void {
               <label for="bd-pol-after">The board completes it after (hours)</label><input id="bd-pol-after" type="number" data-pol="autoCompleteAfterHours" value="${p.autoCompleteAfterHours}" min="1" max="168" ${admin ? "" : "disabled"}>
               <label for="bd-pol-sample">Still show me every nth one (0: none)</label><input id="bd-pol-sample" type="number" data-pol="autoCompleteSampleEvery" value="${p.autoCompleteSampleEvery}" min="0" max="100" ${admin ? "" : "disabled"}>
             </div>
-            <div class="bd-policy__row">Trusted reviewers: ${ais.map((id) => `<label><input type="checkbox" data-pollist="trustedReviewers" value="${escapeHtml(id)}" ${p.trustedReviewers.includes(id) ? "checked" : ""} ${admin ? "" : "disabled"}> ${escapeHtml(id)}</label>`).join(" ") || "no agent yet"}</div>
+            <div class="bd-policy__row">Trusted reviewers: ${ais.map((id) => `<label><input type="checkbox" data-pollist="trustedReviewers" value="${escapeHtml(id)}" ${p.trustedReviewers.includes(id) ? "checked" : ""} ${admin ? "" : "disabled"}> ${escapeHtml(host.name(id))}</label>`).join(" ") || "no agent yet"}</div>
             <p class="bd-access__text">Trust only reviewers you run yourself, each in its own session: a pass from the session that did the work (a helper agent it started) never counts, and an agent could still brief a reviewer it launches elsewhere. Reopening work that completed without you takes its reviewer off this list.</p>
           </div>
           </details>
@@ -204,7 +206,7 @@ export function renderSettings(root: HTMLElement, host: SettingsHost): void {
   root.querySelector<HTMLButtonElement>(".bd-pm-appoint")?.addEventListener("click", async (e) => {
     if (!shownOffer) return;
     const opener = e.currentTarget as HTMLElement;
-    if (!(await host.confirm(opener, `Let ${shownOffer.actor} manage routine work on this board? Appoint only if its chat shows reference ${shownOffer.id.slice(0, 8)}.`, "Appoint"))) {
+    if (!(await host.confirm(opener, `Let ${host.name(shownOffer.actor)} manage routine work on this board? Appoint only if its chat shows reference ${shownOffer.id.slice(0, 8)}.`, "Appoint"))) {
       settleFocus(opener);
       return;
     }
@@ -247,10 +249,11 @@ export function renderSettings(root: HTMLElement, host: SettingsHost): void {
   root.querySelectorAll<HTMLSelectElement>("[data-role]").forEach((s) => s.addEventListener("change", async () => {
     const value = s.value;
     const who = s.dataset.role!;
+    const shown = host.name(who);
     const refocus = () => root.querySelector<HTMLElement>(`select[data-role="${CSS.escape(who)}"]`)?.focus();
-    const msg = value === "blocked" ? `Block ${who}? Every change ${who} tries is refused until you unblock them.`
-      : value === "admin" ? `Make ${who} the board admin? You stay on as an editor.`
-      : `Make ${who} ${value ? `an ${value === "editor" ? "editor" : value}` : "allowed again"}?`;
+    const msg = value === "blocked" ? `Block ${shown}? Every change ${shown} tries is refused until you unblock them.`
+      : value === "admin" ? `Make ${shown} the board admin? You stay on as an editor.`
+      : `Make ${shown} ${value ? `an ${value === "editor" ? "editor" : value}` : "allowed again"}?`;
     if (!(await host.confirm(s, msg, value === "blocked" ? "Block" : value === "admin" ? "Hand over" : "Change", value === "blocked" || value === "admin"))) { redraw();refocus(); return; }
     await host.send([{ op: "role", actor: who, role: (value || null) as Role | null }]);
     refocus();

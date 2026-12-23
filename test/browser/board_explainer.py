@@ -13,6 +13,15 @@ def item(main, card):
     return main.locator(f'.bd-dc__item[data-dc-key="q:{card}"]')
 
 
+def chart_paint(entry):
+    """Canvas width and count of non-transparent pixels of the entry's chart."""
+    return entry.locator(".bd-explain canvas").evaluate("""(c) => {
+      const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+      let painted = 0;
+      for (let i = 3; i < d.length; i += 4) if (d[i]) painted += 1;
+      return { width: c.width, painted }; }""")
+
+
 def sign_in(page, env, board):
     become_owner(page, env, board, "Morgan")
     assert wait_toast(page, r"owner of this board"), "owner setup failed"
@@ -132,13 +141,20 @@ def test_inbox(browser, env):
         page.locator('[data-view="decisions"]').first.click()
         expect(item(main, "E-2").locator(".bd-explain canvas")).to_have_count(1, timeout=10000)
 
-        # Answer: the saved strip follows the same switch.
+        # Answer: the saved strip follows the same switch, and other open charts stay drawn.
         e2 = item(main, "E-2")
+        e5 = item(main, "E-5")
+        page.wait_for_timeout(1500)
+        before = chart_paint(e5)
+        check(before["painted"] > 1000, "an open question's chart is drawn", before)
         e2.get_by_role("radio", name=re.compile("Swipe the cards")).check()
         e2.get_by_role("button", name=re.compile(r"^Save decision$")).click()
         saved = main.locator('.bd-dc__done[data-dc-key^="s:E-2"]')
         expect(saved).to_have_count(1, timeout=10000)
         check(saved.locator(".bd-dpath").count() == 0, "the saved strip stays hidden when the status path is off")
+        page.wait_for_timeout(1500)
+        after = chart_paint(e5)
+        check(after["width"] == before["width"] and after["painted"] > before["painted"] * 0.9, "saving one decision keeps another question's chart drawn", {"before": before, "after": after})
         e1 = item(main, "E-1")
         e1.get_by_role("radio", name=re.compile("A manager")).check()
         e1.get_by_role("button", name=re.compile(r"^Save decision$")).click()

@@ -19,7 +19,7 @@ async function verifyClient(t, transport, era, local) {
   t.after(() => client.close());
   await client.connect(transport);
   assert.equal(client.getProtocolEra(), era);
-  assert.equal(client.getServerVersion()?.version, '2.5.0');
+  assert.equal(client.getServerVersion()?.version, '2.5.1');
   if (era === 'legacy') await client.ping();
   const { tools } = await client.listTools();
   const find = (name) => tools.find((tool) => tool.name === name);

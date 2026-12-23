@@ -298,7 +298,7 @@ async function markSeen(file: string, actor: string | undefined, keys: string[])
 export function createServer(serverOpts: { aiSession?: string; pmPrincipal?: string } = {}): McpServer {
   const server = new McpServer({
     name: "MCP Dashboards",
-    version: "2.5.0",
+    version: "2.5.1",
   });
 
   // -- Shared HTML resource --

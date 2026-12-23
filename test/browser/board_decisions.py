@@ -38,7 +38,7 @@ def test_decisions(browser, env):
     check(area.input_value() == draft, "Answer keeps a slow draft across polls and concurrent writes", area.input_value())
     check(not answer.locator(".bd-decide__req").is_checked(), "an informational answer is the default")
     answer.locator(".bd-decide__go").click()
-    assert wait_toast(page, r"Answer sent to label-worker"), "Answer did not save"
+    assert wait_toast(page, r"Answer sent to AI-label-worker"), "Answer did not save"
     state = read_state(b)
     chosen = next(d for d in state["decisions"].values() if d.get("answers", {}).get("card") == "C-1")
     check(chosen["text"] == draft and chosen.get("info") is True,
@@ -49,6 +49,12 @@ def test_decisions(browser, env):
 
     page.keyboard.press("Escape")
     page.locator('.bd-card[data-id="C-2"]').click()
+    post(env["bridge"], "/agent-op", {"boardId": b["boardId"], "actor": "planner", "ops": [
+        {"op": "comment", "id": "C-2", "text": "Both views are open for a look."}
+    ]})
+    page.locator(".bd-drawer").get_by_text("Both views are open for a look.").wait_for()
+    check(not wait_toast(page, r"C-2 while you were editing", timeout=1.5),
+          "a change to an open ticket with nothing typed does not mention unsaved edits")
     record = page.locator(".bd-record")
     record.locator("summary").first.click()
     record.locator(".bd-record__text").type("Use the existing names in both download views.", delay=45)
@@ -120,7 +126,7 @@ def test_decisions(browser, env):
           "an information write never refreshes the unseen reviewed-result basis for approval")
     shot(page, "26-review-basis-after-1440")
     meta = page.locator('.bd-decision__rec[data-decision="D1"] .bd-decision__meta').inner_text()
-    check("Reported by reporter" not in meta and "Recorded by reporter (AI), confirmed by Morgan" in meta,
+    check("Reported by AI-reporter" not in meta and "Recorded by AI-reporter, confirmed by Morgan" in meta,
           "confirmed provenance distinguishes the AI recorder from the human confirmer", meta)
     check(not errors, "decision actions have no browser page errors", errors)
     ctx.close()
@@ -216,9 +222,12 @@ def test_inbox(browser, env):
         clip = main.get_by_role("link", name=re.compile("Open clip", re.I))
         expect(clip).to_be_visible()
         clip_url = urljoin(board["link"], clip.get_attribute("href"))
-        media = page.request.get(clip_url, headers={"Range": "bytes=0-11"})
-        check(media.status == 206 and media.headers.get("content-type") == "video/webm" and len(media.body()) == 12,
-              "the comparison clip uses the board's existing signed range viewer")
+        media = page.evaluate("""async (url) => {
+            const r = await fetch(url, { headers: { Range: "bytes=0-11" } });
+            return { status: r.status, type: r.headers.get("content-type"), size: (await r.arrayBuffer()).byteLength };
+        }""", clip_url)
+        check(media == {"status": 206, "type": "video/webm", "size": 12},
+              "the comparison clip uses the board's existing signed range viewer", media)
         with ctx.expect_page() as opened:
             clip.click()
         player = opened.value
