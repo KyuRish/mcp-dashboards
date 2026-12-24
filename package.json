@@ -23,7 +23,7 @@
   "engines": {
     "node": ">=20.0.0"
   },
-  "main": "dist/server.js",
+  "main": "dist/server/server.js",
   "files": [
     "dist",
     "THIRD_PARTY_LICENSES.md",
@@ -85,11 +85,11 @@
     "vite-plugin-singlefile": "^2.3.3",
     "world-atlas": "^2.0.2"
   },
-  "types": "dist/server.d.ts",
+  "types": "dist/server/server.d.ts",
   "exports": {
     ".": {
-      "types": "./dist/server.d.ts",
-      "default": "./dist/server.js"
+      "types": "./dist/server/server.d.ts",
+      "default": "./dist/server/server.js"
     }
   },
   "bin": {

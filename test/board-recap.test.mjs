@@ -1,5 +1,5 @@
 // Plain-words recap required for a hand-in, rewritten after a send-back; AI reviews start with one plain sentence.
-import { applyOps, createBoard, technicalIn } from "../dist/board-store.js";
+import { applyOps, createBoard, technicalIn } from "../dist/board/board-store.js";
 
 let fails = 0;
 const ok = (m) => console.log("ok  ", m);

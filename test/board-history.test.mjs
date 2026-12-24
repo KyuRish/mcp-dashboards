@@ -6,7 +6,7 @@ import http from "node:http";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { applyOps, createBoard, historyFile, loadBoard, readHistory, saveBoard, versionCheck } from "../dist/board-store.js";
+import { applyOps, createBoard, historyFile, loadBoard, readHistory, saveBoard, versionCheck } from "../dist/board/board-store.js";
 
 let fails = 0;
 const ok = (m) => console.log("ok  ", m);

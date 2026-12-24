@@ -1,6 +1,6 @@
 // A board with two done columns (Approved, Live): only a person's approval puts a ticket into done.
-import { applyOps, createBoard } from "../dist/board-store.js";
-import { boardHelp } from "../dist/board-help.js";
+import { applyOps, createBoard } from "../dist/board/board-store.js";
+import { boardHelp } from "../dist/board/board-help.js";
 
 let recapNo = 0;
 const PLAIN = { result: "solved", lookedFor: "What the ticket asked for.", get found() { return `It does what was asked (recap ${++recapNo}).`; }, next: "Nothing is left to do." };

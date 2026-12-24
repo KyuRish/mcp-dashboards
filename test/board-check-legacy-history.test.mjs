@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { applyOps, createBoard, saveBoard, loadBoard } from '../dist/board-store.js';
+import { applyOps, createBoard, saveBoard, loadBoard } from '../dist/board/board-store.js';
 
 const human = { actor: 'owner', actorKind: 'human', deviceKey: 'owner-browser-0123456789' };
 

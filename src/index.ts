@@ -9,8 +9,8 @@
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { randomBytes, randomUUID } from "node:crypto";
-import { createServer } from "./server.js";
-import { startBoardServerIfUsed } from "./preview-server.js";
+import { createServer } from "./server/server.js";
+import { startBoardServerIfUsed } from "./server/preview-server.js";
 
 async function startStreamableHTTPServer(): Promise<void> {
   const port = parseInt(process.env.PORT ?? "3001", 10);
@@ -86,12 +86,12 @@ function startStdioServer(): void {
 
 async function main() {
   if (process.argv[2] === "board-recover") {
-    const { runBoardRecover } = await import("./board-recover.js");
+    const { runBoardRecover } = await import("./board/board-recover.js");
     process.exitCode = await runBoardRecover(process.argv.slice(3));
     return;
   }
   if (process.argv[2] === "board-watch") {
-    const { runBoardWatch } = await import("./board-watch.js");
+    const { runBoardWatch } = await import("./board/board-watch.js");
     process.exitCode = await runBoardWatch(process.argv.slice(3));
     return;
   }

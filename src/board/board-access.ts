@@ -36,7 +36,7 @@ export function browserSetup(state: BoardState, file: string): { setupRequired: 
   return {
     setupRequired: needsSetup(state),
     setupShell: process.platform === "win32" ? "PowerShell" : "terminal",
-    setupCommand: needsSetup(state) ? `node ${literal(fileURLToPath(new URL("./index.js", import.meta.url)))} board-recover --setup --state ${literal(file)}` : "",
+    setupCommand: needsSetup(state) ? `node ${literal(fileURLToPath(new URL("../index.js", import.meta.url)))} board-recover --setup --state ${literal(file)}` : "",
   };
 }
 

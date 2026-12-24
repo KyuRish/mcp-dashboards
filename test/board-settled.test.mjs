@@ -1,5 +1,5 @@
 // What an agent may do to handed-in, completed or dropped work, flags and blockers, and what hand-in replies say.
-import { applyOps, createBoard } from "../dist/board-store.js";
+import { applyOps, createBoard } from "../dist/board/board-store.js";
 
 let fails = 0;
 const ok = (m) => console.log("ok  ", m);

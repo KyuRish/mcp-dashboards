@@ -1,6 +1,6 @@
 // Agent names: people see AI-<id>; the id itself never changes, and a typed AI-<id> reaches that agent.
-import { applyOps, createBoard, summarizeBoard } from "../dist/board-store.js";
-import { actorNamed, aiName } from "../dist/board-model.js";
+import { applyOps, createBoard, summarizeBoard } from "../dist/board/board-store.js";
+import { actorNamed, aiName } from "../dist/board/board-model.js";
 
 let fails = 0;
 const check = (cond, m, extra) => { if (cond) console.log("ok  ", m); else { fails++; console.error("FAIL", m, extra !== undefined ? JSON.stringify(extra).slice(0, 500) : ""); } };

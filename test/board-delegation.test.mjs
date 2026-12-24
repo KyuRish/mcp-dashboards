@@ -1,5 +1,5 @@
 // Multi-agent rules: queue and ownership, reviewers, delegation, renames, stale saves and hidden tickets.
-import { applyOps, createBoard, summarizeBoard, viewFor, boardDelta, describeActivity, viewCheck } from "../dist/board-store.js";
+import { applyOps, createBoard, summarizeBoard, viewFor, boardDelta, describeActivity, viewCheck } from "../dist/board/board-store.js";
 let recapNo = 0;
 // A getter: every ...PLAIN gets its own found, as a real recap would.
 const PLAIN = { result: "solved", lookedFor: "What the ticket asked for.", get found() { return `It does what was asked (recap ${++recapNo}).`; }, next: "Nothing is left to do." };

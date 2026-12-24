@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { applyOps, createBoard } from "../dist/board-store.js";
+import { applyOps, createBoard } from "../dist/board/board-store.js";
 
 const person = { actor: "reader", actorKind: "human", deviceKey: "reader-browser-0123456789" };
 

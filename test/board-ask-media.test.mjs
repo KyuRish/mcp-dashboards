@@ -6,8 +6,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { issueOwnerSetup } from '../dist/board-access.js';
-import { loadBoard, saveBoard, withBoardFile } from '../dist/board-store.js';
+import { issueOwnerSetup } from '../dist/board/board-access.js';
+import { loadBoard, saveBoard, withBoardFile } from '../dist/board/board-store.js';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';

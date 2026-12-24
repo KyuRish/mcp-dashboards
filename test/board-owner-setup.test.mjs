@@ -7,8 +7,8 @@ import { spawnSync } from "node:child_process";
 import test from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { browserState, firstOwnerGate, finishOwnerSetup, issueOwnerSetup } from "../dist/board-access.js";
-import { applyOps, boardDelta, createBoard, loadBoard, saveBoard, viewFor, withBoardFile } from "../dist/board-store.js";
+import { browserState, firstOwnerGate, finishOwnerSetup, issueOwnerSetup } from "../dist/board/board-access.js";
+import { applyOps, boardDelta, createBoard, loadBoard, saveBoard, viewFor, withBoardFile } from "../dist/board/board-store.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const person = { actor: "reader", actorKind: "human", deviceKey: "reader-browser-key-0123456789" };

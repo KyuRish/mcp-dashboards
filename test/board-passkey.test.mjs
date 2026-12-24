@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { applyOps, createBoard, addPasskey, bindWithPasskey, browserHoldsName, passkeyNames, boardDelta, viewFor, startPairing, saveBoard } from "../dist/board-store.js";
+import { applyOps, createBoard, addPasskey, bindWithPasskey, browserHoldsName, passkeyNames, boardDelta, viewFor, startPairing, saveBoard } from "../dist/board/board-store.js";
 
 let fails = 0;
 const ok = (m) => console.log("ok  ", m);

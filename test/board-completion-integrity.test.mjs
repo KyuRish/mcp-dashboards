@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { applyOps, autoCompleteBlocker, autoCompleteDue, basisOf, createBoard } from '../dist/board-store.js';
+import { applyOps, autoCompleteBlocker, autoCompleteDue, basisOf, createBoard } from '../dist/board/board-store.js';
 
 const id = 'T-1';
 const human = { actor: 'owner', actorKind: 'human', deviceKey: 'owner-fixture-0123456789abcdef' };

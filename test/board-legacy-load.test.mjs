@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { loadBoard, saveBoard } from "../dist/board-store.js";
+import { loadBoard, saveBoard } from "../dist/board/board-store.js";
 
 const area = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", ".qa", "tests");
 

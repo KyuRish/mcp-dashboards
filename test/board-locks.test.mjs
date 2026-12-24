@@ -1,5 +1,5 @@
 // Concurrency rules: locks, stale expectedVersion, no-op re-render and relation cleanup.
-import { applyOps, createBoard, boardDelta, boardHealth, summarizeBoard } from "../dist/board-store.js";
+import { applyOps, createBoard, boardDelta, boardHealth, summarizeBoard } from "../dist/board/board-store.js";
 
 const fail = (m) => { console.error("FAIL", m); process.exitCode = 1; };
 const ok = (m) => console.log("ok  ", m);

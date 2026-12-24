@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { applyOps, createBoard, summarizeBoard, expireClaims, claimEndsAt, saveBoard, loadBoard } from "../dist/board-store.js";
+import { applyOps, createBoard, summarizeBoard, expireClaims, claimEndsAt, saveBoard, loadBoard } from "../dist/board/board-store.js";
 let recapNo = 0;
 // A getter: every ...PLAIN gets its own found, as a real recap would.
 const PLAIN = { result: "solved", lookedFor: "What the ticket asked for.", get found() { return `It does what was asked (recap ${++recapNo}).`; }, next: "Nothing is left to do." };

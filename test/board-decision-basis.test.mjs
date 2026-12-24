@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import * as store from "../dist/board-store.js";
+import * as store from "../dist/board/board-store.js";
 
 const { applyOps, createBoard, saveBoard, loadBoard, autoCompleteBlocker, autoCompleteDue } = store;
 // Missing from an older build: its checks fail one by one instead of the whole file.

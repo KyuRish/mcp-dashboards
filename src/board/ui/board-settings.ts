@@ -1,5 +1,5 @@
 // The People and settings screen: board members, roles, AI permissions, the agents' guide and board settings; changes go through the host's actions.
-import { escapeHtml } from "./shared.js";
+import { escapeHtml } from "../../charts/shared.js";
 import type { ActorKind, BoardState, EstimateUnit, Op, OpResult, Policy, Role } from "./board.js";
 
 /** Someone the screen lists, with what they own and work on now. */

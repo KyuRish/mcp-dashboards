@@ -6,7 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import * as store from "../dist/board-store.js";
+import * as store from "../dist/board/board-store.js";
 
 const { applyOps, createBoard, summarizeBoard, recordSeen, expireClaims, claimEndsAt, boardDelta, saveBoard } = store;
 let fails = 0;

@@ -33,7 +33,7 @@ import "./charts/heatmap.js";
 import "./charts/timeline.js";
 import "./charts/flowchart.js";
 import "./charts/flowchart-preview.js";
-import "./charts/board.js";
+import "./board/ui/board.js";
 import "./charts/geo.js";
 import "./charts/theme-catalog.js";
 import "./charts/effects-catalog.js";

@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { applyOps, createBoard, summarizeBoard, expireClaims, boardHealth, unseenFor, ingestProofImages, saveBoard, loadBoard } from "../dist/board-store.js";
+import { applyOps, createBoard, summarizeBoard, expireClaims, boardHealth, unseenFor, ingestProofImages, saveBoard, loadBoard } from "../dist/board/board-store.js";
 
 let fails = 0;
 const ok = (m) => console.log("ok  ", m);

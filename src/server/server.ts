@@ -19,20 +19,20 @@ import {
   actorKey, applyOps, boardDelta, boardHealth, canonicalStateFile, cleanBoardId, claimEndsAt, createBoard, fillOnlyInput, getRegisteredBoard, loadBoardForReorder, loadBoardLive, registerBoard,
   needsYou, peekBoard, recapIsOld, recordSeen, roomText, resolveBoardFile, saveBoard, seenKey, statusOf, summarizeBoard, updateBoardMeta, versionCheck, viewFor, withBoardFile, describeActivity, SECTION_KEYS, SECTION_LABELS,
   ingestProofImages, mediaDir, readBoardActivity, BoardError,
-} from "./board-store.js";
-import type { ApplyResult, BoardCard, BoardOp, BoardState, CardInput } from "./board-store.js";
-import { explainerSummary, replacementSummary } from "./board-model.js";
-import { browserSetup, browserState, finishOwnerSetup, firstOwnerGate } from "./board-access.js";
-import { applyPageOps } from "./board-page-answer.js";
-import { boardHelp, HELP_TOPICS } from "./board-help.js";
-import { alignmentOf, basisOf, cardDecisions, decisionLinks, decisionView, parseBasis, splitScope } from "./board-basis.js";
+} from "../board/board-store.js";
+import type { ApplyResult, BoardCard, BoardOp, BoardState, CardInput } from "../board/board-store.js";
+import { explainerSummary, replacementSummary } from "../board/board-model.js";
+import { browserSetup, browserState, finishOwnerSetup, firstOwnerGate } from "../board/board-access.js";
+import { applyPageOps } from "../board/board-page-answer.js";
+import { boardHelp, HELP_TOPICS } from "../board/board-help.js";
+import { alignmentOf, basisOf, cardDecisions, decisionLinks, decisionView, parseBasis, splitScope } from "../board/board-basis.js";
 
-// Works both from source (server.ts) and compiled (dist/server.js)
+// Works both from source (src/server) and compiled (dist/server)
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const DIST_DIR = __filename.endsWith(".ts")
-  ? path.join(__dirname, "dist")
-  : __dirname;
+  ? path.join(__dirname, "..", "..", "dist")
+  : path.join(__dirname, "..");
 
 const RESOURCE_URI = "ui://dashboard/mcp-app.html";
 

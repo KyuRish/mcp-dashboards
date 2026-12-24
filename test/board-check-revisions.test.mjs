@@ -2,8 +2,8 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import * as store from "../dist/board-store.js";
-import { restoreBoardFile } from "../dist/board-file.js";
+import * as store from "../dist/board/board-store.js";
+import { restoreBoardFile } from "../dist/board/board-file.js";
 
 const { applyOps, createBoard, saveBoard, loadBoard, basisOf, alignmentOf, pruneProofImages, mediaDir, checkHistory, retiredChecks } = store;
 if (typeof checkHistory !== "function" || typeof retiredChecks !== "function") throw new Error("board-store must export checkHistory and retiredChecks");

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createBoard, applyOps, expireClaims, summarizeBoard, unseenFor, recordSeen, saveBoard, loadBoard } from '../dist/board-store.js';
+import { createBoard, applyOps, expireClaims, summarizeBoard, unseenFor, recordSeen, saveBoard, loadBoard } from '../dist/board/board-store.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

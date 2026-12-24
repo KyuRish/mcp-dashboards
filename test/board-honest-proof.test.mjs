@@ -1,5 +1,5 @@
 // Honest proof: unproven checks with a reason, refused stock-phrase and copied proof, no glance for unproven work.
-import { applyOps, createBoard, autoCompleteBlocker } from "../dist/board-store.js";
+import { applyOps, createBoard, autoCompleteBlocker } from "../dist/board/board-store.js";
 
 let fails = 0;
 const ok = (m) => console.log("ok  ", m);

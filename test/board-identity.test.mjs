@@ -1,5 +1,5 @@
 // Board store identity: kinds, personal and shared boards, columns, requests and hidden tickets.
-import { applyOps, createBoard, summarizeBoard, boardHealth, updateBoardMeta, viewFor, boardDelta } from "../dist/board-store.js";
+import { applyOps, createBoard, summarizeBoard, boardHealth, updateBoardMeta, viewFor, boardDelta } from "../dist/board/board-store.js";
 
 let fails = 0;
 const ok = (m) => console.log("ok  ", m);

@@ -5,15 +5,15 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { addPasskey, bindWithPasskey, boardDelta, browserHoldsName, getRegisteredBoard, loadBoardLive, mediaDir, passkeysOf, putPasskeyChallenge, readHistory, saveBoard, takePasskeyChallenge, withBoardFile, BoardError, BoardBusyError } from "./board-store.js";
-import { browserSetup, browserState, finishOwnerSetup, firstOwnerGate } from "./board-access.js";
-import type { BoardRenderMeta } from "./board-store.js";
-import { askClips, cardRefs, servedFile } from "./board-links.js";
-import { applyPageOps, NOTE_MEDIA_BODY_LIMIT } from "./board-page-answer.js";
+import { addPasskey, bindWithPasskey, boardDelta, browserHoldsName, getRegisteredBoard, loadBoardLive, mediaDir, passkeysOf, putPasskeyChallenge, readHistory, saveBoard, takePasskeyChallenge, withBoardFile, BoardError, BoardBusyError } from "../board/board-store.js";
+import { browserSetup, browserState, finishOwnerSetup, firstOwnerGate } from "../board/board-access.js";
+import type { BoardRenderMeta } from "../board/board-store.js";
+import { askClips, cardRefs, servedFile } from "../board/board-links.js";
+import { applyPageOps, NOTE_MEDIA_BODY_LIMIT } from "../board/board-page-answer.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const DIST_DIR = __filename.endsWith(".ts") ? path.join(__dirname, "dist") : __dirname;
+const DIST_DIR = __filename.endsWith(".ts") ? path.join(__dirname, "..", "..", "dist") : path.join(__dirname, "..");
 
 export const TEMP_DIR = path.join(os.tmpdir(), "mcp-dashboards");
 export const CHART_FILENAME_RE = /^chart-[a-f0-9]{12}\.html$/;
@@ -463,7 +463,7 @@ let buildId: string | null = null;
 async function currentBuild(): Promise<string> {
   if (buildId) return buildId;
   const h = crypto.createHash("sha256");
-  for (const f of ["mcp-app.html", "board-store.js", "preview-server.js"]) h.update(await fs.readFile(path.join(DIST_DIR, f)).catch(() => Buffer.from(f)));
+  for (const f of ["mcp-app.html", "board/board-store.js", "server/preview-server.js"]) h.update(await fs.readFile(path.join(DIST_DIR, f)).catch(() => Buffer.from(f)));
   buildId = h.digest("hex").slice(0, 16);
   return buildId;
 }

@@ -6,19 +6,19 @@ import {
   getAppInstance,
   isStandaloneMode,
   sanitizeColor,
-} from "./shared.js";
+} from "../../charts/shared.js";
 import { Chart } from "chart.js";
 import { browserSupportsWebAuthn, startAuthentication, startRegistration } from "@simplewebauthn/browser";
-import { resolveTheme, applyTheme } from "../themes.js";
+import { resolveTheme, applyTheme } from "../../themes.js";
 import { quickLook, adviceShort, adviceLong, sessionShort, sessionLong } from "./board-review.js";
 import { renderSettings, type SettingsHost } from "./board-settings.js";
-import { cardStatus, type CardStatus, type StatusWaiting } from "../../board-status.js";
-import { alignmentOf, basisOf, cardDecisions, decisionLinks, parseBasis, splitScope, type Alignment } from "../../board-basis.js";
-import { actorNamed, aiName, type BoardCard as ModelCard, type BoardState as ModelState, type DecisionRecord } from "../../board-model.js";
+import { cardStatus, type CardStatus, type StatusWaiting } from "../board-status.js";
+import { alignmentOf, basisOf, cardDecisions, decisionLinks, parseBasis, splitScope, type Alignment } from "../board-basis.js";
+import { actorNamed, aiName, type BoardCard as ModelCard, type BoardState as ModelState, type DecisionRecord } from "../board-model.js";
 import { askFormHtml, askRef, clipHtml, inboxHtml, pathHtml, reportHtml, requestHtml, type AskHost, type AskStatus, type CardAsk, type ClipLink, type DoneEntry, type Explainer, type InboxItem, type PathStep, type ReplaceView } from "./board-decisions.js";
-import { NOTE_IMAGE_COUNT, NOTE_IMAGE_LIMIT, noteVideoLink } from "../../board-note-media.js";
+import { NOTE_IMAGE_COUNT, NOTE_IMAGE_LIMIT, noteVideoLink } from "../board-note-media.js";
 import { encodeNoteImages } from "./board-note-fields.js";
-import "../board.css";
+import "./board.css";
 
 // Client-side mirror of board-store.ts types. Keep the two in sync.
 type ColumnKind = "backlog" | "unstarted" | "started" | "done" | "canceled";

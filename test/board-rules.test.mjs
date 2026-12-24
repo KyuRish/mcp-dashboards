@@ -1,5 +1,5 @@
 // Board store rules: roles, AI approval and visibility, done gates, review redirect, AI queue, labels, lifecycle.
-import { applyOps, createBoard, summarizeBoard, boardHealth, whoIs } from "../dist/board-store.js";
+import { applyOps, createBoard, summarizeBoard, boardHealth, whoIs } from "../dist/board/board-store.js";
 let recapNo = 0;
 // A getter: every ...PLAIN gets its own found, as a real recap would.
 const PLAIN = { result: "solved", lookedFor: "What the ticket asked for.", get found() { return `It does what was asked (recap ${++recapNo}).`; }, next: "Nothing is left to do." };

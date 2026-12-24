@@ -1,5 +1,5 @@
 // Dropping a ticket: an agent asks, a person drops or keeps it, a dropped ticket can come back.
-import { applyOps, createBoard, summarizeBoard, updateBoardMeta, describeActivity } from "../dist/board-store.js";
+import { applyOps, createBoard, summarizeBoard, updateBoardMeta, describeActivity } from "../dist/board/board-store.js";
 
 let fails = 0;
 const ok = (m) => console.log("ok  ", m);

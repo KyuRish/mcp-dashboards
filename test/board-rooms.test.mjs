@@ -1,5 +1,5 @@
 // Rooms: agents with distinct roles debate one question in capped rounds; the chair closes with a synthesis.
-import { applyOps, createBoard, summarizeBoard, viewFor, roomText, roomPhase, roomWaitingOn, closeIdleRooms, unseenFor } from "../dist/board-store.js";
+import { applyOps, createBoard, summarizeBoard, viewFor, roomText, roomPhase, roomWaitingOn, closeIdleRooms, unseenFor } from "../dist/board/board-store.js";
 
 let fails = 0;
 const ok = (m) => console.log("ok  ", m);

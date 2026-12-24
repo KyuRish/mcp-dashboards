@@ -1,5 +1,5 @@
 // What a reply leaves out once the agent was told it: ended claims, standing lists, tickets for busy reviewers.
-import { applyOps, createBoard, summarizeBoard, recordSeen } from "../dist/board-store.js";
+import { applyOps, createBoard, summarizeBoard, recordSeen } from "../dist/board/board-store.js";
 
 let fails = 0;
 const ok = (m) => console.log("ok  ", m);

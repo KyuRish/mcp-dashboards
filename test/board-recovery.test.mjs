@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { readBoardFile, writeBoardFile, restoreBoardFile, recoveryBoardFile, BoardFileRecoveryError } from "../dist/board-file.js";
+import { readBoardFile, writeBoardFile, restoreBoardFile, recoveryBoardFile, BoardFileRecoveryError } from "../dist/board/board-file.js";
 
 const base = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "mcp-dashboard-fix-test-temp");
 fs.mkdirSync(base, { recursive: true });

@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { applyOps, createBoard, summarizeBoard, needsYou, unseenFor, waitingFor, unseenChecks, ingestProofImages, pruneProofImages, saveBoard, mediaDir } from "../dist/board-store.js";
+import { applyOps, createBoard, summarizeBoard, needsYou, unseenFor, waitingFor, unseenChecks, ingestProofImages, pruneProofImages, saveBoard, mediaDir } from "../dist/board/board-store.js";
 
 let fails = 0;
 const ok = (m) => console.log("ok  ", m);

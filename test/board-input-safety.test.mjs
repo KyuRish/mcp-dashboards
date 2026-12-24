@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
 
-const store = new URL("../dist/board-store.js", import.meta.url).href;
+const store = new URL("../dist/board/board-store.js", import.meta.url).href;
 const reserved = ["__proto__", "constructor", "prototype", "toString", "valueOf", "hasOwnProperty", "__defineGetter__"];
 
 function probe(op, actor = "worker") {

@@ -1,5 +1,5 @@
 // A decision set on a ticket an agent holds ends the claim at once and keeps the work.
-import { applyOps, createBoard, summarizeBoard } from "../dist/board-store.js";
+import { applyOps, createBoard, summarizeBoard } from "../dist/board/board-store.js";
 
 let fails = 0;
 const ok = (m) => console.log("ok  ", m);

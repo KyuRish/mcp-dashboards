@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { createBoard, applyOps, historyFile, saveBoard } from "../dist/board-store.js";
+import { createBoard, applyOps, historyFile, saveBoard } from "../dist/board/board-store.js";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const fixtures = path.join(root, ".qa", "activity-tests");

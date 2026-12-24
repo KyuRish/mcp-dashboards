@@ -1,6 +1,6 @@
 // The digest, health counts and status projection agree on where a ticket stands; a lifecycle fact outranks an older progress note.
-import { applyOps, createBoard, summarizeBoard, boardHealth, expireClaims, statusOf } from "../dist/board-store.js";
-import { cardStatus } from "../dist/board-status.js";
+import { applyOps, createBoard, summarizeBoard, boardHealth, expireClaims, statusOf } from "../dist/board/board-store.js";
+import { cardStatus } from "../dist/board/board-status.js";
 
 let fails = 0;
 const ok = (m) => console.log("ok  ", m);

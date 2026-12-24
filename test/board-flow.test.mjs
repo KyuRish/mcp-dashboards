@@ -1,5 +1,5 @@
 // Board store flow: columns, ids, claims, peer review, labels, re-render and cross-process writes.
-import { applyOps, createBoard, fillOnlyInput, summarizeBoard, boardHealth, nextCardId, withBoardFile, loadBoard, saveBoard, updateBoardMeta } from "../dist/board-store.js";
+import { applyOps, createBoard, fillOnlyInput, summarizeBoard, boardHealth, nextCardId, withBoardFile, loadBoard, saveBoard, updateBoardMeta } from "../dist/board/board-store.js";
 import { fork } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";

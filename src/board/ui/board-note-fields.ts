@@ -1,4 +1,4 @@
-import { NOTE_VIDEO_LIMIT } from "../../board-note-media.js";
+import { NOTE_VIDEO_LIMIT } from "../board-note-media.js";
 
 export const noteMediaFields = (attrs: string) => `<details class="bd-decide__attachments">
   <summary>Attach an image or video link</summary>

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyOps, createBoard } from '../dist/board-store.js';
-import { replacementSummary } from '../dist/board-model.js';
+import { applyOps, createBoard } from '../dist/board/board-store.js';
+import { replacementSummary } from '../dist/board/board-model.js';
 
 const owner = { actor: 'owner', actorKind: 'human', deviceKey: 'owner-browser-0123456789' };
 const asker = { actor: 'planner', actorKind: 'ai' };

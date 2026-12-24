@@ -9,10 +9,10 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { Client as ModernClient } from '@modelcontextprotocol/client';
 import { StdioClientTransport as ModernStdio } from '@modelcontextprotocol/client/stdio';
-import { applyOps, createBoard, loadBoard, saveBoard } from '../dist/board-store.js';
-import { restoreBoardFile } from '../dist/board-file.js';
-import { boardDelta, summarizeBoard, viewFor } from '../dist/board-reader.js';
-import { browserState, issueOwnerSetup } from '../dist/board-access.js';
+import { applyOps, createBoard, loadBoard, saveBoard } from '../dist/board/board-store.js';
+import { restoreBoardFile } from '../dist/board/board-file.js';
+import { boardDelta, summarizeBoard, viewFor } from '../dist/board/board-reader.js';
+import { browserState, issueOwnerSetup } from '../dist/board/board-access.js';
 
 const person = { actor: 'owner', actorKind: 'human', deviceKey: 'person-fixture-device' };
 const pm = { actor: 'coordinator', actorKind: 'ai', pmPrincipal: randomBytes(32).toString('hex') };

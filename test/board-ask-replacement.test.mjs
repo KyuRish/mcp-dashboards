@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyOps, createBoard } from '../dist/board-store.js';
+import { applyOps, createBoard } from '../dist/board/board-store.js';
 
 const owner = { actor: 'owner', actorKind: 'human', deviceKey: 'owner-browser-0123456789' };
 const asker = { actor: 'planner', actorKind: 'ai' };

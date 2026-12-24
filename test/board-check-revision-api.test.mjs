@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { applyOps, createBoard, saveBoard } from '../dist/board-store.js';
+import { applyOps, createBoard, saveBoard } from '../dist/board/board-store.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const textOf = result => (result.content ?? []).filter(c => c.type === 'text').map(c => c.text).join('\n');

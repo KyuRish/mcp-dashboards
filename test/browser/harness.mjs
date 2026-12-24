@@ -9,9 +9,9 @@ if (!process.argv.includes("--serve")) process.exit(0);
 const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
 const { StdioClientTransport } = await import("@modelcontextprotocol/sdk/client/stdio.js");
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
-const store = await import(new URL("../../dist/board-store.js", import.meta.url).href);
+const store = await import(new URL("../../dist/board/board-store.js", import.meta.url).href);
 const { applyOps, createBoard, loadBoard, saveBoard, withBoardFile } = store;
-const access = await import(new URL("../../dist/board-access.js", import.meta.url).href);
+const access = await import(new URL("../../dist/board/board-access.js", import.meta.url).href);
 
 const area = path.join(root, ".qa", "ui-quality");
 await fs.mkdir(area, { recursive: true });

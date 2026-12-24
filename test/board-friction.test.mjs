@@ -1,7 +1,7 @@
 // Agents are refused only to protect proof or a person's decision; elsewhere the board does the step and says so.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { applyOps, createBoard, expireClaims } from "../dist/board-store.js";
+import { applyOps, createBoard, expireClaims } from "../dist/board/board-store.js";
 
 const HOUR = 3_600_000;
 const sec = { problem: "Totals are missing.", solution: "Add a totals row.", alternatives: "A separate report.", value: "Totals at a glance." };

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyOps, createBoard } from '../dist/board-store.js';
-import { viewFor, boardDelta, summarizeBoard, needsYou, unseenFor, recordSeen, statusOf } from '../dist/board-reader.js';
+import { applyOps, createBoard } from '../dist/board/board-store.js';
+import { viewFor, boardDelta, summarizeBoard, needsYou, unseenFor, recordSeen, statusOf } from '../dist/board/board-reader.js';
 
 const human = { actor: 'owner', actorKind: 'human', deviceKey: 'owner-browser-0123456789' };
 const sections = { problem: 'p', solution: 's', alternatives: 'a', value: 'v' };

@@ -1,5 +1,5 @@
 {
   "extends": "./tsconfig.json",
   "include": [],
-  "files": ["src/charts/board.ts", "src/charts/board-review.ts", "src/charts/board-settings.ts"]
+  "files": ["src/board/ui/board.ts", "src/board/ui/board-review.ts", "src/board/ui/board-settings.ts"]
 }

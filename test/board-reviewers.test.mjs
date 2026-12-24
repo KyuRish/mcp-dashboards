@@ -1,5 +1,5 @@
 // Reviewer agents: named by a person, given waiting reviews, and named in the hand-in reply.
-import { applyOps, createBoard, summarizeBoard, needsYou, unseenFor, recordSeen, peekBoard } from "../dist/board-store.js";
+import { applyOps, createBoard, summarizeBoard, needsYou, unseenFor, recordSeen, peekBoard } from "../dist/board/board-store.js";
 let recapNo = 0;
 // A getter: every ...PLAIN gets its own found, as a real recap would.
 const PLAIN = { result: "solved", lookedFor: "What the ticket asked for.", get found() { return `It does what was asked (recap ${++recapNo}).`; }, next: "Nothing is left to do." };
