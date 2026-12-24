@@ -11,9 +11,9 @@ A project board your AI agents and you share, and live charts and dashboards rig
 [![Glama Security](https://img.shields.io/badge/Glama_Security-A-brightgreen)](https://glama.ai/mcp/servers/@KyuRish/mcp-dashboards)
 [![License: FSL-1.1-MIT](https://img.shields.io/badge/License-FSL--1.1--MIT-blue.svg)](LICENSE)
 
-https://github.com/user-attachments/assets/d0714f40-9955-4694-98ea-51d55cef3a78
+https://github.com/user-attachments/assets/a51dbf27-e5c9-4fa1-8315-65f45f0364fe
 
-<sub>Video not playing? [Watch it here](https://github.com/KyuRish/mcp-dashboards/issues/2). 57 seconds, no sound.</sub>
+<sub>Video not playing? [Watch it here](https://github.com/KyuRish/mcp-dashboards/issues/2#issuecomment-8019124706). 58 seconds, with sound and captions.</sub>
 
 ## What you can do
 
